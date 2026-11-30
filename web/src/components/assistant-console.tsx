@@ -23,6 +23,8 @@ import { StatusWriteError, writeAssistantStatus } from "@/lib/assistant-status-w
 import { postAssistantWrite } from "@/lib/assistant-file-write.mjs";
 import { cn } from "@/lib/cn";
 import { CONFIG_KEY, subscribeConfig } from "@/lib/config-events.mjs";
+import { useHandoff } from "@/lib/use-handoff-cli";
+import { HandoffStatusLine } from "@/components/claude-code-menu";
 
 // ── message model: messages are PART arrays so a live worker card can render
 // inline next to text, both fed by the single JobsProvider store ──────────────
@@ -144,6 +146,7 @@ function msgText(m: Msg): string {
 export function AssistantConsole({ claudeCwd = "" }: { claudeCwd?: string }) {
   const [open, setOpen] = useState(false);
   const [cliId, setCliId] = useState<string | null>(null);
+  const handoff = useHandoff();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [chats, setChats] = useState<{ id: string; title: string; revision: number }[]>([]);
   const [chatReady, setChatReady] = useState(false);
@@ -418,6 +421,8 @@ export function AssistantConsole({ claudeCwd = "" }: { claudeCwd?: string }) {
   }
   // Hand the conversation to an interactive Claude Code session: the page,
   // the recent messages (minus the canned greeting) and the unsent draft.
+  // With another CLI on the Config page, the same prompt goes to a terminal
+  // running that CLI instead (/api/cli-handoff).
   function continueInClaudeCode() {
     const prompt = consolePrompt({
       page: describePage(pathname),
@@ -426,6 +431,10 @@ export function AssistantConsole({ claudeCwd = "" }: { claudeCwd?: string }) {
         .filter((m) => !(m.role === "assistant" && m.text === GREETING.trim())),
       draft: input,
     });
+    if (handoff.kind === "cli") {
+      handoff.launch(prompt, "assistant conversation");
+      return;
+    }
     window.location.href = claudeCodeLinks({ cwd: claudeCwd, prompt }).terminal;
   }
 
@@ -869,11 +878,15 @@ export function AssistantConsole({ claudeCwd = "" }: { claudeCwd?: string }) {
               <div id={panelTitleId} className="text-sm font-semibold tracking-tight">Assistant</div>
               <div className="text-xs text-faint">{cliId ? `via ${cliId}` : "no CLI configured"}</div>
             </div>
-            {claudeCwd && (
+            {claudeCwd && (handoff.kind === "cli" ? (
+              <Button variant="ghost" size="icon" onClick={continueInClaudeCode} disabled={handoff.status.phase === "pending"} aria-busy={handoff.status.phase === "pending"} className="text-muted" aria-label={`Continue in ${handoff.name}`} title={`Continue this conversation in ${handoff.name}, in a new terminal. The conversation is saved to a file and ${handoff.name} is asked to read it.`}>
+                <SquareTerminal className="size-4" />
+              </Button>
+            ) : (
               <Button variant="ghost" size="icon" onClick={continueInClaudeCode} className="text-muted" aria-label="Continue in Claude Code" title="Continue this conversation in a Claude Code terminal (full write access). Nothing runs until you press Enter there.">
                 <SquareTerminal className="size-4" />
               </Button>
-            )}
+            ))}
             <Button variant="ghost" size="icon" onClick={cycleSize} className="text-muted" aria-label={SIZE_LABEL[size]} title={SIZE_LABEL[size]}>
               {size === "full" ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
             </Button>
@@ -884,6 +897,9 @@ export function AssistantConsole({ claudeCwd = "" }: { claudeCwd?: string }) {
               <X className="size-4" />
             </Button>
           </header>
+          {claudeCwd && handoff.kind === "cli" && (
+            <HandoffStatusLine status={handoff.status} className="border-b border-border px-4 py-2" />
+          )}
 
           <div className="flex gap-2 border-b border-border px-4 py-2">
             <select aria-label="Conversation history" className="min-w-0 flex-1 bg-surface text-sm" value={chats.some(c => c.id === activeChat.current.id) ? activeChat.current.id : ""} disabled={busy || chatPending || !chatReady} onChange={e => void selectChat(e.target.value || undefined)}>

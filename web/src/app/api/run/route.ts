@@ -183,6 +183,14 @@ export async function POST(req: Request) {
     }
     pdfPaths = pathsResult.paths;
   }
+  // Deep research filed for this application (the report header's Interview
+  // Intel link) steers the CV's emphasis. researchContext only returns a path
+  // under interview-prep/ that exists; a review's cvFlags ride along as a deny
+  // list. Absent research leaves the prompt exactly as before.
+  const cvResearchCtx = kind === "pdf" ? researchContext(input) : undefined;
+  const cvResearch = cvResearchCtx?.researchRel
+    ? { researchFile: cvResearchCtx.researchRel, cvFlags: cvResearchCtx.review?.cvFlags ?? [] }
+    : undefined;
   // A repair run after the fact gate refused this report's CV: the job store
   // asks for it once, and the failed HTML and findings come from the server's
   // own scratch copy (never from the request), so the request can only say
@@ -293,6 +301,7 @@ export async function POST(req: Request) {
       reportFile: pdfPaths?.reportFile
         ?? (coverRequest?.ok ? coverRequest.reportFile : suggestReport?.ok ? suggestReport.reportFile : reviewReportFile),
       coverBrief: coverRequest?.ok ? coverRequest.brief : undefined,
+      cvResearch,
       researchReview: reviewCtx?.researchRel ? { researchFile: reviewCtx.researchRel, status: reviewCtx.app?.status ?? "" } : undefined,
       cvRepair,
       profile: profileRef(careerOpsRoot()),

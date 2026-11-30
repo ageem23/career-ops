@@ -220,12 +220,20 @@ const POSIX_ONLY = new Map([
   ["lib/scheduler-status.ts launchctl", "readUnixTask's darwin branch asks launchd for the job"],
 ]);
 
+// Launches that must open a window the user sees, keyed by file and launcher
+// name. Each must still pass detached: true, so the child gets a console of its
+// own rather than the server's, and must be seen, so this list can only shrink.
+const VISIBLE_ON_PURPOSE = new Map([
+  ["lib/cli-handoff-server.mjs spawn", "opens the terminal a non-Claude CLI handoff runs in"],
+]);
+
 test("census: every child launch in web/src passes windowsHide: true", () => {
   const src = fileURLToPath(new URL("../../src", import.meta.url));
   const files = listTree(src, { match: /\.(?:ts|tsx|mjs|js)$/ });
   const seen = [];
   const offenders = [];
   const posixOnlySeen = new Set();
+  const visibleSeen = new Set();
   for (const file of files) {
     const rel = relative(src, file).split(sep).join("/");
     for (const call of launchCalls(file)) {
@@ -235,6 +243,12 @@ test("census: every child launch in web/src passes windowsHide: true", () => {
       const posixKey = `${rel} ${call.command}`;
       if (POSIX_ONLY.has(posixKey)) {
         posixOnlySeen.add(posixKey);
+        continue;
+      }
+      const visibleKey = `${rel} ${call.name}`;
+      if (VISIBLE_ON_PURPOSE.has(visibleKey)) {
+        visibleSeen.add(visibleKey);
+        if (!/\bdetached\s*:\s*true\b/.test(call.args)) offenders.push(`${rel}:${call.line} ${call.name}(…) without detached: true`);
         continue;
       }
       if (!/\bwindowsHide\s*:\s*true\b/.test(call.args)) offenders.push(`${rel}:${call.line} ${call.name}(…)`);
@@ -250,6 +264,11 @@ test("census: every child launch in web/src passes windowsHide: true", () => {
     [...POSIX_ONLY.keys()].filter((k) => !posixOnlySeen.has(k)),
     [],
     "POSIX_ONLY entries no launch matches any more; remove them",
+  );
+  assert.deepEqual(
+    [...VISIBLE_ON_PURPOSE.keys()].filter((k) => !visibleSeen.has(k)),
+    [],
+    "VISIBLE_ON_PURPOSE entries no launch matches any more; remove them",
   );
 });
 

@@ -262,7 +262,7 @@ function SuggestionCard({ option, selected, onClick }: { option: Suggestion; sel
       <span className="block font-medium">{cardLabel(option)}</span>
       {option.evidence && <span className="mt-1 block text-[11px] text-muted">{option.evidence}</span>}
       {option.unverified.length > 0 && (
-        <span className="mt-1 inline-flex items-start gap-1 text-[11px] text-amber-700 dark:text-amber-400">
+        <span className="mt-1 inline-flex items-start gap-1 text-[11px] text-amber-800 dark:text-amber-400">
           <TriangleAlert className="mt-px size-3 shrink-0" aria-hidden />
           Not in your CV: {option.unverified.join(", ")}. Check before using.
         </span>
@@ -320,7 +320,7 @@ function SuggestStatus({
   return (
     <div className={box}>
       {loaded.stale ? (
-        <span className="flex-1 text-amber-700 dark:text-amber-400">The report changed after these suggestions were made.</span>
+        <span className="flex-1 text-amber-800 dark:text-amber-400">The report changed after these suggestions were made.</span>
       ) : (
         <span className="flex-1">Suggestions from {loaded.createdAt ? new Date(loaded.createdAt).toLocaleDateString() : "an earlier run"}.</span>
       )}

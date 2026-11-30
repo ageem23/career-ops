@@ -22,6 +22,42 @@ import { visibleNavItems, isActivePath } from "@/lib/nav-items";
 import { claudeCodeLinks } from "@/lib/claude-code-handoff.mjs";
 import { ClaudeCwdProvider } from "@/components/claude-cwd";
 import { SquareTerminal } from "lucide-react";
+import { useHandoff } from "@/lib/use-handoff-cli";
+import { HandoffStatusLine } from "@/components/claude-code-menu";
+
+const ASK_CLASS = "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-muted transition-colors hover:bg-surface-hover hover:text-foreground";
+
+/** Sidebar shortcut to a plain interactive session of the Config page's CLI. */
+function AskLink({ claudeCwd }: { claudeCwd: string }) {
+  const handoff = useHandoff();
+  if (handoff.kind === "cli") {
+    const pending = handoff.status.phase === "pending";
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => handoff.launch()}
+          disabled={pending}
+          aria-busy={pending}
+          title={`Open an interactive ${handoff.name} session in the career-ops folder, in a new terminal`}
+          className={`${ASK_CLASS} w-full text-left disabled:opacity-60`}
+        >
+          <SquareTerminal className="size-4" /> Ask {handoff.name}
+        </button>
+        <HandoffStatusLine status={handoff.status} className="px-2.5 pt-1" />
+      </div>
+    );
+  }
+  return (
+    <a
+      href={claudeCodeLinks({ cwd: claudeCwd }).terminal}
+      title="Open an interactive Claude Code session in the career-ops folder"
+      className={ASK_CLASS}
+    >
+      <SquareTerminal className="size-4" /> Ask Claude Code
+    </a>
+  );
+}
 
 export function AppShell({ children, followupsEnabled, claudeCwd = "" }: { children: React.ReactNode; followupsEnabled: boolean; claudeCwd?: string }) {
   const pathname = usePathname();
@@ -76,15 +112,7 @@ export function AppShell({ children, followupsEnabled, claudeCwd = "" }: { child
           <WorkerPills />
 
           <div className="mt-auto space-y-3 pb-16 pt-4 md-tall:pb-40">
-            {claudeCwd && (
-              <a
-                href={claudeCodeLinks({ cwd: claudeCwd }).terminal}
-                title="Open an interactive Claude Code session in the career-ops folder"
-                className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-muted transition-colors hover:bg-surface-hover hover:text-foreground"
-              >
-                <SquareTerminal className="size-4" /> Ask Claude Code
-              </a>
-            )}
+            {claudeCwd && <AskLink claudeCwd={claudeCwd} />}
             <UsageMeter />
             <ThemeToggle showLabel />
           </div>

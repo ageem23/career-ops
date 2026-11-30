@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MAX_NEW_WARNINGS, briefFreshness, latestBriefFile, slimBrief } from "../../src/lib/nightly-brief.mjs";
+import { MAX_NEW_WARNINGS, briefFreshness, isOpenVerdict, latestBriefFile, slimBrief, slimFirstPass } from "../../src/lib/nightly-brief.mjs";
 
 test("latestBriefFile picks the newest dated brief and ignores other files", () => {
   assert.equal(latestBriefFile(["2026-11-10.json", "2026-11-12.json", "2026-11-11.json", "2026-11-12.md", "x.json"]), "2026-11-12.json");
@@ -34,4 +34,25 @@ test("slimBrief drops the full health list and refuses non-briefs", () => {
   assert.equal(flood.health.newWarningCount, 3341);
   assert.equal(slimBrief({ foo: 1 }), null);
   assert.equal(slimBrief(null), null);
+});
+
+test("slimFirstPass keeps valid verdicts, open ones first, and refuses junk", () => {
+  const raw = [
+    { item: 1, verdict: "false_alarm", title: "A", evidence: "e", fix: "", issue: { level: "warn", text: "flag A" }, coveredTexts: ["flag A"] },
+    { item: 2, verdict: "needs_you", title: "B", evidence: "e", fix: "node set-status.mjs", issue: { level: "warn", text: "flag B" }, coveredTexts: ["flag B", "flag C"] },
+    { item: 3, verdict: "maybe", title: "bad verdict" },
+    { item: "4", verdict: "unclear", title: "bad item" },
+    null,
+    { item: 5, verdict: "unclear", title: "E", issue: { level: "error", text: "flag E" } },
+  ];
+  const out = slimFirstPass(raw);
+  assert.deepEqual(out.map((e) => [e.item, e.verdict]), [[2, "needs_you"], [5, "unclear"], [1, "false_alarm"]]);
+  assert.deepEqual(out[0].coveredTexts, ["flag B", "flag C"]);
+  assert.deepEqual(out[1].coveredTexts, ["flag E"]); // older briefs: falls back to the issue's own text
+  assert.equal(out[1].level, "error");
+  assert.equal(slimFirstPass(undefined), null);
+  assert.ok(isOpenVerdict("needs_you") && isOpenVerdict("unclear") && !isOpenVerdict("resolved"));
+  const brief = slimBrief({ date: "2026-11-21", runs: [], firstPass: raw });
+  assert.equal(brief.firstPass.length, 3);
+  assert.equal(slimBrief({ date: "2026-11-21", runs: [] }).firstPass, null);
 });

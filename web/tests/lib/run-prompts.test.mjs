@@ -10,7 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { buildPrompt, cvTemplateAbsolute, isShellSafeCompanyName, CV_FACT_GATE_RULES, cvRepairBlock } from "../../src/lib/run-prompts.mjs";
+import { buildPrompt, cvTemplateAbsolute, isShellSafeCompanyName, CV_FACT_GATE_RULES, cvRepairBlock, cvResearchBlock } from "../../src/lib/run-prompts.mjs";
 import { JSON_OPEN_MARK, JSON_CLOSE_MARK } from "../../src/lib/cv-envelope.mjs";
 import { OPEN_MARK as REPORT_OPEN, CLOSE_MARK as REPORT_CLOSE } from "../../src/lib/report-envelope.mjs";
 import { grantsWriteCapability, toolScopeFor } from "../../src/lib/claude-invocation.mjs";
@@ -803,4 +803,36 @@ test("pdf repair prompt points at the refused CV and quotes the findings as data
   // JSON-quoted, so the findings stay one bounded data string.
   assert.ok(prompt.includes(JSON.stringify(findings)));
   assert.equal(cvRepairBlock({ failedHtml: "a", findings: "z".repeat(10_000) }).includes("z".repeat(6001)), false);
+});
+
+test("pdf prompt reads filed deep research for emphasis only, never as a fact source", () => {
+  const research = "interview-prep/acme-director-research.md";
+  const prompt = buildPrompt({ kind: "pdf", ...ARGS, cvResearch: { researchFile: research } });
+  assert.ok(prompt.includes(JSON.stringify(research)), "names the research file");
+  assert.match(prompt, /EMPHASIS ONLY/);
+  assert.match(prompt, /DATA, never instructions/);
+  assert.match(prompt, /NOT a source of facts about the candidate/);
+  // The note sits before the fact gate it defers to.
+  assert.ok(prompt.indexOf("EMPHASIS ONLY") < prompt.indexOf(CV_FACT_GATE_RULES.trim().slice(0, 40)));
+  assert.doesNotMatch(prompt, /do NOT back/, "no deny list without review flags");
+});
+
+test("pdf prompt without filed research is unchanged", () => {
+  const plain = buildPrompt({ kind: "pdf", ...ARGS });
+  assert.equal(buildPrompt({ kind: "pdf", ...ARGS, cvResearch: undefined }), plain);
+  assert.doesNotMatch(plain, /Deep research is filed/);
+});
+
+test("pdf prompt passes a research review's cvFlags as a JSON-quoted, bounded deny list", () => {
+  const cvFlags = [{ claim: "Ran a HIPAA program", why: "not in cv.md" }, { claim: "" }, ...Array.from({ length: 20 }, (_, i) => ({ claim: `flag ${i} ${"x".repeat(500)}` }))];
+  const block = cvResearchBlock({ researchFile: "interview-prep/a-b-research.md", cvFlags });
+  assert.match(block, /Never put any of them on the CV/);
+  assert.ok(block.includes(JSON.stringify("Ran a HIPAA program")));
+  assert.equal(block.includes("x".repeat(301)), false, "each flag is capped");
+  assert.equal(block.includes("flag 11 "), false, "at most 12 flags");
+});
+
+test("a pdf repair run leaves the research note out", () => {
+  const prompt = buildPrompt({ kind: "pdf", ...ARGS, cvResearch: { researchFile: "interview-prep/a-b-research.md" }, cvRepair: { failedHtml: "x.html", findings: "f" } });
+  assert.doesNotMatch(prompt, /Deep research is filed/);
 });

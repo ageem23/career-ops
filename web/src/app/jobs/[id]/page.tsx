@@ -8,6 +8,8 @@ import { noMarkdownImages } from "@/lib/markdown-options.mjs";
 import { ArrowLeft, ArrowRight, Loader2, Wrench, CircleDot, Check, X, CirclePause, SquareTerminal } from "lucide-react";
 import { useClaudeCwd } from "@/components/claude-cwd";
 import { claudeCodeLinks, jobErrorPrompt } from "@/lib/claude-code-handoff.mjs";
+import { useHandoff } from "@/lib/use-handoff-cli";
+import { HandoffStatusLine } from "@/components/claude-code-menu";
 import { evaluationGateForJob, isLegacyMissingReportMessage, jobOutputForDisplay } from "@/lib/job-gate.mjs";
 import { repairState } from "@/lib/job-repair.mjs";
 import { notFound, useSearchParams } from "next/navigation";
@@ -20,10 +22,14 @@ import { workerTabTitle } from "@/lib/tab-title.mjs";
 import { HeroGlow } from "@/components/hero-glow";
 import { Badge } from "@/components/ui/badge";
 
+const DEBUG_CLASS =
+  "inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:border-brand/40 hover:text-brand-text max-sm:min-h-[44px]";
+
 export default function JobPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { jobs, ready } = useJobs();
   const claudeCwd = useClaudeCwd();
+  const handoff = useHandoff();
   const job = jobs.find((j) => j.id === id);
   const query = pipelineQuery(useSearchParams().toString());
   const pipelineHref = `/pipeline${query ? `?${query}` : ""}`;
@@ -57,6 +63,19 @@ export default function JobPage({ params }: { params: Promise<{ id: string }> })
   if (!job) notFound();
 
   const gate = evaluationGateForJob(job);
+  const debugPrompt = () => jobErrorPrompt({
+    id: job.id,
+    kind: job.kind,
+    title: job.title,
+    subtitle: job.subtitle,
+    input: job.input,
+    page: job.page,
+    error: job.steps.at(-1)?.label,
+    steps: job.steps.slice(0, -1).map((s) => (s.kind === "tool" ? `Using ${s.label}` : s.label)),
+    output: job.text,
+    startedAt: job.startedAt,
+    endedAt: job.endedAt,
+  });
   const repair = repairState(job);
   const displayOutput = jobOutputForDisplay(job);
   return (
@@ -111,30 +130,32 @@ export default function JobPage({ params }: { params: Promise<{ id: string }> })
               {job.result.summary && <span className="text-sm text-muted">{job.result.summary}</span>}
             </div>
           )}
-          {job.status === "error" && repair !== "repaired" && repair !== "running" && claudeCwd && (
+          {job.status === "error" && repair !== "repaired" && repair !== "running" && claudeCwd && (handoff.kind === "cli" ? (
+            <span className="mr-2 mt-4 inline-flex flex-col items-start gap-1.5">
+              <button
+                type="button"
+                onClick={() => handoff.launch(debugPrompt(), `debug ${job.kind ?? "run"}`)}
+                disabled={handoff.status.phase === "pending"}
+                aria-busy={handoff.status.phase === "pending"}
+                title={`Open ${handoff.name} in a new terminal and have it read this run's error, steps and output from a file.`}
+                className={`${DEBUG_CLASS} disabled:opacity-60`}
+              >
+                <SquareTerminal className="size-4" /> Debug in {handoff.name}
+              </button>
+              <HandoffStatusLine status={handoff.status} />
+            </span>
+          ) : (
             <a
               href={claudeCodeLinks({
                 cwd: claudeCwd,
-                prompt: jobErrorPrompt({
-                  id: job.id,
-                  kind: job.kind,
-                  title: job.title,
-                  subtitle: job.subtitle,
-                  input: job.input,
-                  page: job.page,
-                  error: job.steps.at(-1)?.label,
-                  steps: job.steps.slice(0, -1).map((s) => (s.kind === "tool" ? `Using ${s.label}` : s.label)),
-                  output: job.text,
-                  startedAt: job.startedAt,
-                  endedAt: job.endedAt,
-                }),
+                prompt: debugPrompt(),
               }).terminal}
               title="Open a Claude Code terminal with this run's error, steps and output typed in. Nothing runs until you press Enter."
-              className="mr-2 mt-4 inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:border-brand/40 hover:text-brand-text max-sm:min-h-[44px]"
+              className={`mr-2 mt-4 ${DEBUG_CLASS}`}
             >
               <SquareTerminal className="size-4" /> Debug in Claude Code
             </a>
-          )}
+          ))}
           {appHref && job.status !== "running" && (
             <Link
               href={appHref}

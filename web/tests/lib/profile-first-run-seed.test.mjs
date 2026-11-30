@@ -137,7 +137,7 @@ test("a first run keeps the template's settings and its comments", async () => {
     assert.equal(written.spend_tier, example.spend_tier);
     assert.deepEqual(written.cv, example.cv);
     assert.match(text, /# Optional profile photo for the PDF CV/, "the opt-in keys are documented in comments");
-    assert.match(text, /# Archetypes help the evaluation system score fit/);
+    assert.match(text, /# Archetypes drive two surfaces/);
     assert.ok(comments(template).length > 100, "the template's comments were not found");
     for (const comment of comments(template)) assert.ok(text.includes(comment), `lost the comment: ${comment}`);
   });
