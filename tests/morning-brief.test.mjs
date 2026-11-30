@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   buildBrief, explainNotCompleted, previousDate, renderMarkdown, sameEmployer, splitRuns, parseRun,
-  workerErrorFromLog,
+  workerErrorFromLog, median, summaryPrompt, parseFirstPass,
 } from '../morning-brief.mjs';
 
 const iso = (...a) => new Date(...a).toISOString();
@@ -196,4 +196,249 @@ test('worker failures report the real error, not Claude Code startup rule warnin
   const r = explainNotCompleted({ status: 'failed', error: 'Failed to authenticate. API Error: 403 Attention Required! | Cloudflare' });
   assert.equal(r.kind, 'failed');
   assert.match(r.reason, /Cloudflare 403/);
+});
+
+// ---------------------------------------------------------------- scan trend
+
+const SCAN_RUNS_HEADER = 'timestamp\tstatus\tcompanies\tboards\tfound\tfiltered_title\tfiltered_tier\tfiltered_location\tfiltered_posting_age\tfiltered_salary\tfiltered_content\tfiltered_cooldown\tdupes\tnew_added\terrors';
+
+/**
+ * Nine nights of scans, 2026-11-03 .. 2026-11-11, brief for the morning of the
+ * 12th. Each night: a scan-runs.tsv row (18:15 local), a scan log with one
+ * "[linkedin]   ✓" line per LinkedIn posting read, and LinkedIn rows in
+ * scan-history.tsv. `nights` overrides { found, linkedin, linkedinErrors }.
+ */
+function scanFixture(nights = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'morning-brief-scan-'));
+  const w = (rel, text) => { mkdirSync(join(dir, rel, '..'), { recursive: true }); writeFileSync(join(dir, rel), text); };
+  const runs = [SCAN_RUNS_HEADER];
+  const history = ['url\tfirst_seen\tportal\ttitle\tcompany\tstatus'];
+  for (let d = 3; d <= 11; d++) {
+    const date = `2026-11-${String(d).padStart(2, '0')}`;
+    const n = { found: 4700, linkedin: 250, linkedinErrors: 0, ...(nights[date] ?? {}) };
+    runs.push([iso(2026, 10, d, 18, 15), 'completed', 45, 0, n.found, 1300, 0, 0, 0, 0, 0, 0, 900, 80, 0].join('\t'));
+    const log = [`  Nightly career-ops run — ${date}_180003`];
+    for (let i = 0; i < n.linkedin; i++) log.push(`[linkedin]   ✓ Role ${i} — Co ${i}`);
+    log.push(`Total jobs found:      ${n.found}`, 'New offers added:      80');
+    if (n.linkedinErrors) {
+      log.push(`Errors (${n.linkedinErrors}):`);
+      for (let i = 0; i < n.linkedinErrors; i++) log.push(`  ✗ LinkedIn — Search ${i}: Session expired`);
+      log.push('');
+    }
+    log.push('=== Scan complete: 18:16:54 ===');
+    w(`tmp/nightly-${date}.log`, log.join('\n'));
+    // New-to-history LinkedIn postings: a third of what was read.
+    for (let i = 0; i < Math.round(n.linkedin / 3); i++) {
+      history.push(`local:jds/li-${date}-${i}.md\t${date}\tlinkedin-api\tRole\tCo\t${i % 2 ? 'added' : 'skipped_title'}`);
+    }
+  }
+  // Last night's evaluations: one from LinkedIn, one from an ATS board.
+  history.push('local:jds/li-eval.md\t2026-11-01\tlinkedin-api\tRole\tLinkCo\tadded');
+  w('data/scan-runs.tsv', runs.join('\n') + '\n');
+  w('data/scan-history.tsv', history.join('\n') + '\n');
+  w('batch/batch-input.tsv', 'id\turl\tsource\tnotes\n1\tlocal:jds/li-eval.md\tn\tLinkCo | Director\n2\thttps://jobs.ashbyhq.com/x/1\tn\tAshCo | VP\n');
+  w('batch/batch-state.tsv', [
+    'id\turl\tstatus\tstarted_at\tcompleted_at\treport_num\tscore\terror\tretries',
+    `1\tlocal:jds/li-eval.md\tcompleted\t${iso(2026, 10, 11, 22, 5)}\t-\t-\t3.8\t-\t0`,
+    `2\thttps://jobs.ashbyhq.com/x/1\tcompleted\t${iso(2026, 10, 11, 22, 6)}\t-\t-\t4.1\t-\t0`,
+  ].join('\n') + '\n');
+  return dir;
+}
+
+const buildScanBrief = (dir, previous = null) => buildBrief({
+  root: dir, repoDir: dir, date: '2026-11-12', now: new Date(2026, 10, 12, 4, 30), previous,
+  scanHistoryPath: join(dir, 'data/scan-history.tsv'),
+});
+
+test('scan trend: last night against the night before and the typical night', () => {
+  const dir = scanFixture({ '2026-11-10': { found: 4650, linkedin: 240 }, '2026-11-11': { found: 4772, linkedin: 288 } });
+  try {
+    const previous = { date: '2026-11-11', counts: { evaluated: 5, evaluatedLinkedIn: 3, failed: 1 }, health: { seen: [] } };
+    const b = buildScanBrief(dir, previous);
+    assert.equal(b.scan.tonight.found, 4772);
+    assert.equal(b.scan.tonight.linkedin.read, 288);
+    assert.equal(b.scan.tonight.linkedin.newSeen, 96);
+    assert.equal(b.scan.previous.found, 4650);
+    assert.equal(b.scan.previous.linkedin.read, 240);
+    assert.equal(b.scan.typical.found, 4700);
+    assert.equal(b.scan.typical.linkedinRead, 250);
+    assert.equal(b.scan.typical.nights, 7);
+    assert.equal(b.counts.evaluated, 2);
+    assert.equal(b.counts.evaluatedLinkedIn, 1);
+    assert.deepEqual(b.scan.previousEvaluations, { evaluated: 5, evaluatedLinkedIn: 3, failed: 1 });
+    // A healthy night raises no scan-volume issue.
+    assert.deepEqual(b.issues.filter((i) => /LinkedIn|scan found/.test(i.text)), []);
+    assert.match(b.headline, /4,772 found \(\+122\) · LinkedIn 288 \(\+48\) · 2 evaluated/);
+    const md = renderMarkdown(b);
+    assert.match(md, /\| Postings found \(all sources\) \| 4,772 \| 4,650 \(\+122\) \| 4,700 \|/);
+    assert.match(md, /\| Evaluations of LinkedIn postings \| 1 \| 3 \(−2\) \| — \|/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('scan trend: LinkedIn at zero is an error, with the streak and its errors', () => {
+  const dir = scanFixture({
+    '2026-11-09': { linkedin: 0 },
+    '2026-11-10': { linkedin: 0 },
+    '2026-11-11': { found: 4450, linkedin: 0, linkedinErrors: 5 },
+  });
+  try {
+    const b = buildScanBrief(dir);
+    // Zero nights stay out of "typical", so an outage never becomes normal.
+    assert.equal(b.scan.typical.linkedinRead, 250);
+    assert.equal(b.scan.linkedinZeroStreak, 3);
+    const li = b.issues.find((i) => /LinkedIn returned no postings/.test(i.text));
+    assert.equal(li.level, 'error');
+    assert.match(li.text, /typical 250; previous night 0/);
+    assert.match(li.text, /3 nights in a row/);
+    assert.match(li.text, /5 LinkedIn error\(s\): LinkedIn — Search 0/);
+    assert.match(li.text, /node scan\.mjs --login linkedin/);
+    // The outage hides inside the total (down ~5%), under the drop threshold.
+    assert.ok(!b.issues.some((i) => /scan found/.test(i.text)));
+    assert.equal(b.status, 'problem');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('scan trend: a partial LinkedIn drop and a total drop are warnings', () => {
+  const dir = scanFixture({ '2026-11-11': { found: 3600, linkedin: 90 } });
+  try {
+    const texts = buildScanBrief(dir).issues.filter((i) => i.level === 'warn').map((i) => i.text).join('\n');
+    assert.match(texts, /LinkedIn returned 90 postings last night, under half the typical 250/);
+    assert.match(texts, /The scan found 3600 postings, 23% below the typical 4700; previous night 4700/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('scan trend: a night with no scan reads as not run, not as zero', () => {
+  const dir = scanFixture();
+  try {
+    rmSync(join(dir, 'tmp/nightly-2026-11-11.log'));
+    const rows = SCAN_RUNS_HEADER + '\n' + [4, 5, 6, 7, 8, 9, 10].map((d) => [iso(2026, 10, d, 18, 15), 'completed', 45, 0, 4700, 0, 0, 0, 0, 0, 0, 0, 0, 80, 0].join('\t')).join('\n') + '\n';
+    writeFileSync(join(dir, 'data/scan-runs.tsv'), rows);
+    const b = buildScanBrief(dir);
+    assert.equal(b.scan.tonight.ran, false);
+    assert.ok(!b.issues.some((i) => /LinkedIn returned|scan found/.test(i.text)));
+    assert.match(renderMarkdown(b), /\| Postings found \(all sources\) \| did not run \|/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the summary prompt is about the run, not the postings', () => {
+  const dir = scanFixture();
+  try {
+    const p = summaryPrompt(buildScanBrief(dir));
+    assert.match(p, /do NOT list or describe individual postings/);
+    assert.match(p, /scan\.tonight\.linkedin\.read/);
+    assert.ok(!p.includes('"topPicks"'));
+    assert.ok(!p.includes('"nextBest"'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an agency re-listing that updated the employer\'s row is not flagged', () => {
+  const dir = scanFixture();
+  try {
+    // The scanner's note names the agency (Archer); the report names the employer.
+    writeFileSync(join(dir, 'batch/batch-input.tsv'), 'id\turl\tsource\tnotes\n1\tlocal:jds/li-eval.md\tn\tArcher | AI Senior Manager\n');
+    writeFileSync(join(dir, 'batch/batch-state.tsv'), [
+      'id\turl\tstatus\tstarted_at\tcompleted_at\treport_num\tscore\terror\tretries',
+      `1\tlocal:jds/li-eval.md\tcompleted\t${iso(2026, 10, 11, 22, 5)}\t-\t602\t2.1\t-\t0`,
+    ].join('\n') + '\n');
+    mkdirSync(join(dir, 'reports'), { recursive: true });
+    writeFileSync(join(dir, 'reports/602-accenture-2026-11-11.md'), '# Evaluation\n\n**Score:** 2.1/5\n\n## Machine Summary\n\n```yaml\ncompany: "Accenture"\nrole: "AI Senior Manager"\n```\n');
+    writeFileSync(join(dir, 'data/applications.md'), [
+      '| # | Date | Company | Role | Score | Status | PDF | Report | Notes |',
+      '|---|------|---------|------|-------|--------|-----|--------|-------|',
+      '| 419 | 2026-11-11 | Accenture LLP | AI Senior Manager | 2.1/5 | SKIP | ❌ | [602](../reports/602-accenture-2026-11-11.md) | |',
+    ].join('\n') + '\n');
+    const b = buildScanBrief(dir);
+    assert.equal(b.evaluated[0].reEvaluated.trackerRow, 419);
+    assert.ok(!b.issues.some((i) => /Check that these are the same posting/.test(i.text)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('flagged items are handed to the summary for a read-only first pass', () => {
+  const dir = scanFixture({ '2026-11-11': { linkedin: 0, linkedinErrors: 2 } });
+  try {
+    const b = buildScanBrief(dir);
+    b.issues.push({ level: 'warn', text: 'Report 7 (X) has no tracker row; the merge may have folded it.', refs: { report: '7', batchId: '9' } });
+    const p = summaryPrompt(b, { dataRoot: 'C:/data', repoDir: 'C:/code' });
+    assert.match(p, /FIRST PASS ON FLAGGED ITEMS/);
+    assert.match(p, /"refs":\{"report":"7","batchId":"9"\}/);
+    assert.match(p, /read-only tools .*never say you did/);
+    assert.match(p, /Never propose deleting a tracker row/);
+    assert.match(p, /\{"firstPass": \[\{"item": 1, "verdict": "Needs you"/);
+    assert.match(p, /"item":1,"level":"error"/);
+    assert.match(p, /"C:\/data"/);
+    // Errors are investigated before warnings.
+    const listed = p.match(/FIRST PASS ON FLAGGED ITEMS[^\n]*\n(.*)\n/)[1];
+    assert.ok(listed.indexOf('LinkedIn returned no postings') < listed.indexOf('has no tracker row'));
+    // A night with nothing flagged asks for no investigation.
+    const clean = summaryPrompt({ ...b, issues: [] });
+    assert.ok(!clean.includes('FIRST PASS'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseFirstPass splits the prose from the verdicts and validates them', () => {
+  const issues = [
+    { level: 'error', text: 'flag one', refs: { report: '7567' } },
+    { level: 'warn', text: 'flag two' },
+    { level: 'warn', text: 'flag three' },
+  ];
+  const out = [
+    'The run worked, but one thing needs you.',
+    '',
+    '```json',
+    JSON.stringify({ firstPass: [
+      { item: 1, verdict: 'Needs you', title: 'Row lost', evidence: 'merge log line 259', fix: 'node merge-tracker.mjs', alsoCovers: [3, 9] },
+      { item: 2, verdict: 'false alarm', title: 'Agency name', evidence: 'report says re-listing', fix: 'should be dropped' },
+      { item: 2, verdict: 'Unclear', title: 'duplicate item number is ignored' },
+      { item: 7, verdict: 'Needs you', title: 'out of range' },
+      { item: 3, verdict: 'Probably fine', title: 'unknown verdict' },
+    ] }),
+    '```',
+  ].join('\n');
+  const r = parseFirstPass(out, issues);
+  assert.equal(r.text, 'The run worked, but one thing needs you.');
+  assert.equal(r.error, undefined);
+  assert.deepEqual(r.firstPass.map((e) => [e.item, e.verdict]), [[1, 'needs_you'], [2, 'false_alarm']]);
+  assert.deepEqual(r.firstPass[0].alsoCovers, [3]);
+  assert.deepEqual(r.firstPass[0].coveredTexts, ['flag one', 'flag three']);
+  assert.deepEqual(r.firstPass[0].issue.refs, { report: '7567' });
+  assert.equal(r.firstPass[1].fix, ''); // no fix on a cleared item
+
+  const noBlock = parseFirstPass('Just prose.', issues);
+  assert.equal(noBlock.firstPass, null);
+  assert.match(noBlock.error, /no firstPass block/);
+  const bad = parseFirstPass('Prose.\n```json\n{"firstPass": [oops]}\n```', issues);
+  assert.equal(bad.text, 'Prose.');
+  assert.match(bad.error, /not valid JSON/);
+  assert.equal(parseFirstPass('Clean night.', []).error, undefined);
+});
+
+test('the markdown lists the first pass', () => {
+  const dir = scanFixture();
+  try {
+    const b = buildScanBrief(dir);
+    b.firstPass = [{ item: 1, verdict: 'needs_you', title: 'Row lost', evidence: 'merge log', fix: 'node merge-tracker.mjs', alsoCovers: [], issue: {}, coveredTexts: [] }];
+    assert.match(renderMarkdown(b), /## First pass on flagged items\n\n- \*\*Needs you:\*\* Row lost\. merge log \*\*Fix:\*\* node merge-tracker\.mjs/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('median', () => {
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(median([1, 2, 3, 4]), 3);
+  assert.equal(median([]), null);
 });
