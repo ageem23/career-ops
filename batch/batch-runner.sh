@@ -1376,20 +1376,39 @@ reserve_report_num_retrying() {
 }
 
 # Process a single offer
-# Return the path of the report already written for this offer, if there is
-# exactly one. Empty when none exists or the Batch ID stamp is ambiguous.
+# Return the path of the report already written for this offer in THIS batch
+# cycle, or nothing.
 #
-# The uniqueness requirement is not optional: batch-input.tsv has been
-# regenerated repeatedly, so low ids are reused and id 1 currently matches 21
-# reports going back to May. Accepting the first match would bind a current
-# offer to an unrelated historical report.
+# A Batch ID stamp alone proves nothing: batch-input.tsv has been regenerated
+# repeatedly, so ids are reused across cycles. Searching reports/ for the stamp
+# matched 2+ old reports for every id up to 283 (treated as ambiguous, so the
+# guard never fired) and exactly one unrelated June report for nearly every id
+# from 284 up. On 2026-11-20 that marked offers 284-291 (Owner, Pearson, CVS
+# Health, ...) "completed" against reports 1976-1984 (Supabase, Ripple, Motion
+# Recruitment, ...) without evaluating them.
+#
+# The case this guard exists for is a lost state write: the offer reserved a
+# report number, its state row says so, and the worker wrote that report. So
+# the evidence must come from this cycle's state row: same offer URL, a
+# reserved report number, and a report at that number stamped with this id.
 find_existing_report_for_offer() {
-  local offer_id="$1"
-  [[ -n "$offer_id" ]] || return 0
-  local matches count
-  matches=$(grep -l -- "^\*\*Batch ID:\*\* ${offer_id}\$" "$REPORTS_DIR"/*.md 2>/dev/null || true)
-  count=$(printf '%s' "$matches" | grep -c . || true)
-  [[ "${count:-0}" -eq 1 ]] && printf '%s\n' "$matches"
+  local offer_id="$1" offer_url="${2:-}"
+  [[ -n "$offer_id" && -f "$STATE_FILE" ]] || return 0
+  local row state_url state_num
+  row=$(awk -F'\t' -v id="$offer_id" 'NR>1 && $1 == id { print; exit }' "$STATE_FILE")
+  [[ -n "$row" ]] || return 0
+  IFS=$'\t' read -r _ state_url _ _ _ state_num _ <<<"$row"
+  [[ -z "$offer_url" || "$state_url" == "$offer_url" ]] || return 0
+  [[ "$state_num" =~ ^[0-9]+$ ]] || return 0
+  local f
+  for f in "$REPORTS_DIR/${state_num}"-*.md; do
+    [[ -e "$f" ]] || continue
+    [[ "$f" == *-RESERVED.md ]] && continue
+    if grep -q -- "^\*\*Batch ID:\*\* ${offer_id}\$" "$f" 2>/dev/null; then
+      printf '%s\n' "$f"
+      return 0
+    fi
+  done
   return 0
 }
 
@@ -1417,7 +1436,7 @@ process_offer() {
   # regardless of what any log does or does not say. Recording it as completed
   # both stops the re-run and repairs the state row to point at the real report.
   local existing_report
-  existing_report=$(find_existing_report_for_offer "$id")
+  existing_report=$(find_existing_report_for_offer "$id" "$url")
   if [[ -n "$existing_report" && -f "$existing_report" ]]; then
     local existing_num existing_score
     existing_num=$(basename "$existing_report" | sed -nE 's/^([0-9]+)-.*/\1/p')

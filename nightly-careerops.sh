@@ -253,6 +253,25 @@ FIRST_NEW_ID=$(node -e '
     const id = parseInt(c[0], 10);
     if (Number.isFinite(id)) { if (id > maxId) maxId = id; seen.add(c[1]); }
   }
+  // Never hand out an id that an earlier batch cycle already stamped on a
+  // report. batch-input.tsv gets regenerated, and when it restarted at 1 on
+  // 2026-11-14 the new ids collided with the "Batch ID:" stamps of older
+  // reports (a June cycle reached 4778), which the runner took as proof the
+  // offer was already evaluated. Ids above every stamp are unique for good.
+  if (fs.existsSync("batch/batch-state.tsv")) {
+    for (const line of fs.readFileSync("batch/batch-state.tsv", "utf8").split("\n")) {
+      const id = parseInt(line.split("\t")[0], 10);
+      if (Number.isFinite(id) && id > maxId) maxId = id;
+    }
+  }
+  const stampRe = /^\*\*Batch ID:\*\*\s*(\d+)\s*$/m;
+  for (const f of fs.existsSync("reports") ? fs.readdirSync("reports") : []) {
+    if (!f.endsWith(".md")) continue;
+    let head;
+    try { head = fs.readFileSync("reports/" + f, "utf8").slice(0, 4000); } catch { continue; }
+    const m = stampRe.exec(head);
+    if (m) { const id = parseInt(m[1], 10); if (id > maxId) maxId = id; }
+  }
   if (!txt.endsWith("\n")) txt += "\n";
   const firstNew = maxId + 1;
   const src = "nightly-" + new Date().toISOString().slice(0, 10);
