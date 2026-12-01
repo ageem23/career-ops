@@ -89,13 +89,66 @@ const SELECTORS = {
   loggedIn: 'a[href*="/mynetwork"], a[aria-label*="My Network"], a[aria-label^="Network"]',
 };
 
-// Redesigned layout: the JD section is keyed by job id, so waiting on it
-// confirms the panel switched to the clicked card. Kept outside SELECTORS,
-// which is passed whole into page.evaluate and must stay serializable.
+// Redesigned layout: sections keyed by job id confirm the panel switched to
+// the clicked card. Kept outside SELECTORS, which is passed whole into
+// page.evaluate and must stay serializable.
+//
+// Until 2026-11-29 the JD section itself was keyed
+// (`JobDetails_AboutTheJob_<id>`). From the 2026-11-30 scan on, LinkedIn gives
+// it a random per-render UUID componentkey instead, so that selector matched
+// nothing and every card was dropped as "No JD text" after the full wait. The
+// neighbouring "About the company" section is still keyed by job id, so it is
+// what now proves the panel belongs to this card; the JD is then located by
+// its "About the job" <h2> (see readJdText below). The old key stays accepted
+// in case LinkedIn is still A/B-testing.
 const panelAboutForJob = id => `[componentkey="JobDetails_AboutTheJob_${id}"]`;
-// How long to wait for that section's skeleton to fill with text. Only slow
+const panelKeyedForJob = id =>
+  `${panelAboutForJob(id)}, [componentkey="JobDetails_AboutTheCompany_${id}"]`;
+// How long to wait for the JD section's skeleton to fill with text. Only slow
 // cards pay it; a loaded card resolves on the first poll.
 const JD_TEXT_TIMEOUT_MS = 20_000;
+// When the panel for this card has loaded but no JD section can be found at
+// all, stop waiting after this long: a layout change should cost a few
+// seconds per card, not the whole JD_TEXT_TIMEOUT_MS (the 2026-11-30 run spent
+// ~25 extra minutes waiting on 230 cards that could never fill).
+const JD_MISSING_TIMEOUT_MS = 5_000;
+
+// Runs in the page. Returns the JD text for `id` ('' while it is still a
+// skeleton or cannot be found). Self-contained so it can be serialized into
+// page.evaluate / waitForFunction.
+//   1. Old keyed section `JobDetails_AboutTheJob_<id>`.
+//   2. Redesign (2026-11-30+): the <h2> reading "About the job", whose nearest
+//      ancestor carrying a componentkey wraps the heading and the description.
+//      Only trusted once the job-keyed "About the company" section is present,
+//      so a stale panel never hands back another posting's description.
+//   3. Classic-layout selectors (div[data-job-id] cards), passed in.
+function readJdText({ id, classicSel }) {
+  const clean = el => (el?.innerText || '').trim().replace(/^About the job\s*/, '').trim();
+  if (id) {
+    const keyed = document.querySelector(`[componentkey="JobDetails_AboutTheJob_${id}"]`);
+    if (keyed) return clean(keyed);
+    if (document.querySelector(`[componentkey="JobDetails_AboutTheCompany_${id}"]`)) {
+      const heading = [...document.querySelectorAll('h2')]
+        .find(h => /^\s*About the job\s*$/i.test(h.textContent || ''));
+      const section = heading?.parentElement?.closest('[componentkey]');
+      if (section) return clean(section);
+    }
+  }
+  return classicSel ? clean(document.querySelector(classicSel)) : '';
+}
+
+// Runs in the page. True once a JD section for `id` exists, filled or still a
+// skeleton — lets the caller tell "still loading" from "layout changed".
+function hasJdSection({ id }) {
+  if (document.querySelector(`[componentkey="JobDetails_AboutTheJob_${id}"]`)) return true;
+  return [...document.querySelectorAll('h2')]
+    .some(h => /^\s*About the job\s*$/i.test(h.textContent || ''));
+}
+
+// Builds a page expression calling one of the self-contained helpers above.
+// A string expression (not a closure) because the helper must be shipped to
+// the page whole; Playwright evaluates it the same way it does functions.
+const inPage = (fn, arg) => `(${fn})(${JSON.stringify(arg)})`;
 
 const NOISE_LABELS = new Set([
   'more', 'show more', 'see more',
@@ -452,23 +505,31 @@ async function extractDetailFromPanel(page, jobId) {
   // renders the panel shell before the company name DOM mounts (sponsored
   // placements especially), which produced empty-company entries in scans.
   // The redesigned layout has no panelCompany element, so also accept its
-  // job-keyed JD section — otherwise every card would burn the full timeout.
-  const ready = jobId ? `${SELECTORS.panelCompany}, ${panelAboutForJob(jobId)}` : SELECTORS.panelCompany;
+  // job-keyed sections — otherwise every card would burn the full timeout.
+  const ready = jobId ? `${SELECTORS.panelCompany}, ${panelKeyedForJob(jobId)}` : SELECTORS.panelCompany;
   await page.waitForSelector(ready, { state: 'visible', timeout: 5000 }).catch(() => {});
 
-  // Redesigned layout: the job-keyed JD section mounts first as a grey
-  // skeleton (empty placeholder bars, no text) and fills in later. The wait
-  // above passes on the skeleton, so with five searches loading at once
-  // ~15-30% of cards were read while still empty and dropped as "No JD text"
-  // (reproduced 2026-11-12: 16/125 empty at read time, 15 of them full 10s
-  // later). Wait for the section to mount AND hold text. The classic layout
-  // (div[data-job-id] cards) has no keyed section, so it is not waited on.
+  // Redesigned layout: the JD section mounts first as a grey skeleton (empty
+  // placeholder bars, no text) and fills in later. The wait above passes on
+  // the skeleton, so with five searches loading at once ~15-30% of cards were
+  // read while still empty and dropped as "No JD text" (reproduced
+  // 2026-11-12: 16/125 empty at read time, 15 of them full 10s later). Wait
+  // for the section to hold text. The classic layout (div[data-job-id] cards)
+  // is read directly, so it is not waited on.
+  //
+  // Two phases: after JD_MISSING_TIMEOUT_MS, keep waiting only if a JD
+  // section exists at all (a skeleton still filling). If none does, the
+  // layout no longer matches readJdText and the remaining wait cannot help.
+  const isClassic = 'document.querySelector("div[data-job-id]")';
+  const jdArg = { id: jobId || null, classicSel: null };
+  const hasText = `!!${isClassic} || ${inPage(readJdText, jdArg)}.length > 0`;
   if (jobId) {
-    await page.waitForFunction(id => {
-      if (document.querySelector('div[data-job-id]')) return true;
-      const el = document.querySelector(`[componentkey="JobDetails_AboutTheJob_${id}"]`);
-      return !!el && (el.innerText || '').replace(/^\s*About the job\s*/, '').trim().length > 0;
-    }, jobId, { timeout: JD_TEXT_TIMEOUT_MS, polling: 250 }).catch(() => {});
+    const filled = await page.waitForFunction(hasText, undefined,
+      { timeout: JD_MISSING_TIMEOUT_MS, polling: 250 }).then(() => true, () => false);
+    if (!filled && await page.evaluate(inPage(hasJdSection, { id: jobId }))) {
+      await page.waitForFunction(hasText, undefined,
+        { timeout: JD_TEXT_TIMEOUT_MS - JD_MISSING_TIMEOUT_MS, polling: 250 }).catch(() => {});
+    }
   }
 
   // Expand description if collapsed (best-effort; some panels render fully
@@ -479,7 +540,11 @@ async function extractDetailFromPanel(page, jobId) {
   }, SELECTORS.panelMoreButton);
   await sleep(500);
 
-  return page.evaluate(({ sel, noiseLabels, minLen, aboutKey }) => {
+  // Prefer the section tied to the clicked job, so a stale panel can never
+  // hand back another posting's description under this job's id.
+  const jdText = await page.evaluate(inPage(readJdText, { id: jobId || null, classicSel: SELECTORS.panelJdContent }));
+
+  const detail = await page.evaluate(({ sel, noiseLabels, minLen }) => {
     // Redesigned layout: document.title is "<title> | <company> | LinkedIn"
     // and tracks the selected card — the company's only plain-text source.
     const docParts = document.title.split(' | ');
@@ -501,16 +566,11 @@ async function extractDetailFromPanel(page, jobId) {
     const applyEl = document.querySelector(sel.panelApply);
     const applicationUrl = applyEl?.href?.trim() ?? '';
 
-    // Prefer the section keyed to the clicked job, so a stale panel can never
-    // hand back another posting's description under this job's id.
-    const jdEl = (aboutKey && document.querySelector(aboutKey)) || document.querySelector(sel.panelJdContent);
-    const jdText = (jdEl?.innerText?.trim() ?? '').replace(/^About the job\s*/, '');
-
-    return { title, company, applicationUrl, jdText, url: window.location.href };
+    return { title, company, applicationUrl, url: window.location.href };
   }, {
     sel: SELECTORS, noiseLabels: [...NOISE_LABELS], minLen: MIN_TITLE_LENGTH,
-    aboutKey: jobId ? panelAboutForJob(jobId) : null,
   });
+  return { ...detail, jdText };
 }
 
 
