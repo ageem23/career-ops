@@ -20,10 +20,10 @@ import { relatePostingLanguageKeys, postingLanguageKey, normalizeUrl } from './u
 import {
   openTrackerTransaction, rebuildRow, normalizeCompany, corporateFormTokensMatch,
   MIN_STEM_CHARS, loadCanonicalStates, resolveCanonicalStateId, resolveCanonicalState,
-  stripStatusDecoration,
+  stripStatusDecoration, appendLedgerRows,
   resolveWorkspaceRoot, containedReportFile, reportUrlToken,
 } from './tracker-utils.mjs';
-import { resolveColumns, parseTrackerRow, isUnsetUrlCell, normalizeVia, extractReqNumber, parseScore, normalizeTextKey } from './tracker-parse.mjs';
+import { resolveColumns, parseTrackerRow, isUnsetUrlCell, normalizeVia, extractReqNumber, extractTrackerReportLinks, parseScore, normalizeTextKey } from './tracker-parse.mjs';
 import { validateFlags } from './lib/cli-flags.mjs';
 
 const CAREER_OPS = getCareerOpsRoot();
@@ -60,6 +60,10 @@ const STATUS_RANK = {
   // rejection to Evaluated, or delete the rejected row, on a title match.
   'rejected': 2,
   'evaluated': 2,
+  // A pitch that went out outranks a report that is still only evaluated, so a
+  // later evaluation of the same role cannot demote it. Below Applied: nothing
+  // has been submitted yet.
+  'speculative': 2.5,
   'applied': 3,
   'responded': 4,
   'assessment': 5,
@@ -161,7 +165,7 @@ function extractReportNum(reportStr) {
  * Determine whether two tracker rows point to the same exact report identity.
  *
  * Exact identity is stronger than fuzzy role matching: it may cluster rows
- * even when an advanced status is present. Matching bracketed report numbers
+ * even when an advanced status is present. Matching local report targets
  * are that evidence. A shared tracker number alone is NOT — duplicate tracker
  * numbers are a known artifact of the old merge bug (verify-pipeline Check 12
  * exists because they never mean the same application), so a bare number match
@@ -172,9 +176,7 @@ function extractReportNum(reportStr) {
  * @returns {boolean} True when both rows represent the same report identity.
  */
 function sameReportIdentity(a, b) {
-  const reportA = extractReportNum(a.report);
-  const reportB = extractReportNum(b.report);
-  if (reportA !== null && reportA === reportB) return true;
+  if (a.reportTarget != null && a.reportTarget === b.reportTarget) return true;
   return a.num === b.num && normalizeRole(a.role) === normalizeRole(b.role);
 }
 
@@ -333,7 +335,7 @@ function reqNumsConflict(a, b) {
  * Decide whether two same-company tracker rows should be deduplicated.
  *
  * Rows merge only when they describe the same opening: either the exact same
- * report identity (same tracker number or bracketed report number), or an exact
+ * report identity (same tracker number and title, or the same report target), or an exact
  * role-title match after normalizing case and whitespace. Fuzzy title matching
  * is deliberately NOT used here — it collapsed distinct sibling roles at one
  * company (e.g. "Software Engineer, Data Infrastructure" vs "Senior Software
@@ -445,6 +447,8 @@ for (let i = 0; i < lines.length; i++) {
   const app = parseAppLine(lines[i]);
   if (app && app.num > 0) {
     app.lineIdx = i;
+    const targets = new Set(extractTrackerReportLinks(app.report).map(link => link.target));
+    app.reportTarget = targets.size === 1 ? targets.values().next().value : null;
     entries.push(app);
   }
 }
@@ -703,7 +707,6 @@ if (!DRY_RUN && removed > 0) {
     for (const p of promotions) releaseClaims.push(statusHooks.claimStatusActivity(p.keeper, `dedup-tracker → ${p.to}`));
   }
   trackerTransaction.replace(lines.join('\n'));
-  console.log(`✅ Written to ${APPS_FILE} (backup: ${backupPath})`);
   // Inside the lock window, like set-status's own append. The removed row's
   // history stays under its old number; this row says where the kept row's
   // status came from. dedup-tracker did not observe the transition, it found
@@ -711,18 +714,38 @@ if (!DRY_RUN && removed > 0) {
   // today, it would otherwise read as "applied today".
   // The keeper's own cell can be a dated legacy one too; strip it the same way
   // so a known prior state is not logged as unknown.
+  //
+  // A status the ledger does not hold cannot be undone, so a failed append puts
+  // the tracker back and the run fails, as set-status.mjs does since #7143.
+  // Every promotion goes in one append: appendLedgerRows() returns the ledger
+  // to the size it had before, so no line survives for a promotion that was
+  // put back.
   const ledgerState = status => resolveCanonicalState(stripStatusDecoration(status), CANONICAL_STATES) ?? '-';
-  for (const p of promotions) {
-    statusHooks.appendStatusTransition(APPS_FILE, {
-      num: p.keeper.num,
-      date: localToday(),
-      from: ledgerState(p.from),
-      to: ledgerState(p.to),
-      source: 'dedup-tracker',
-      note: `from #${p.donorNum}`,
-    });
+  let logged = true;
+  if (promotions.length > 0) {
+    const date = localToday();
+    const text = promotions
+      .map(p => `${p.keeper.num}\t${date}\t${ledgerState(p.from)}\t${ledgerState(p.to)}\tdedup-tracker\tfrom #${p.donorNum}\n`)
+      .join('');
+    try {
+      appendLedgerRows(statusHooks.statusLogPath(APPS_FILE), text);
+    } catch (err) {
+      logged = false;
+      let restored = false;
+      try {
+        trackerTransaction.replace(content);
+        restored = true;
+      } catch { /* reported below */ }
+      console.error(restored
+        ? `❌ Could not write the status log (${err.message}), so the tracker was put back: no duplicate was removed.`
+        : `❌ Could not write the status log (${err.message}), and could not put the tracker back: ${removed} duplicate(s) are gone and ${promotions.length} promoted status(es) have no status-log line. The original is in ${backupPath}.`);
+      process.exitCode = 1;
+    }
   }
-  committed = true;
+  if (logged) {
+    console.log(`✅ Written to ${APPS_FILE} (backup: ${backupPath})`);
+    committed = true;
+  }
 } else if (DRY_RUN) {
   console.log('(dry-run — no changes written)');
 } else {

@@ -82,6 +82,7 @@ import { robotsAllows } from './robots-check.mjs';
 import { getCareerOpsRoot } from './path-resolver.mjs';
 import { flagValue, hasFlag, safeIntFlag, validateFlags } from './lib/cli-flags.mjs';
 import { isMainModule } from './lib/is-main-module.mjs';
+import { localToday } from './lib/local-today.mjs';
 import { loadYaml } from './lib/yaml-document.mjs';
 import { SLUG_RE } from './lib/ats-board-url.mjs';
 import { parseBoardUrl } from './seeds/employers-import.mjs';
@@ -470,7 +471,7 @@ export function flattenHtml(html) {
   if (typeof html !== 'string') return '';
   return decodeEntities(html
     .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]+>/g, ' '))
+    .replace(/<([^>]*)(>?)/g, (tag, body, close) => (close && body ? ' ' : tag)))
     .replace(CONTROL_CHARS, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -795,7 +796,9 @@ export function loadTrackedEntries(portalsPath) {
  */
 export function renderPortalsYaml(result, opts = {}) {
   const enabled = opts.enabled !== false;
-  const today = new Date().toISOString().slice(0, 10);
+  // The local calendar day (#3070): toISOString() is the UTC one, which west of
+  // Greenwich stamps an evening harvest with tomorrow's date.
+  const today = localToday();
   const { unique, shared } = dedupeBoards(result.resolved || []);
   let resolved = unique;
   let already = [];
@@ -894,7 +897,7 @@ function noteFor(c, sector) {
   const head = [sector, p.blurb].filter(Boolean).join('. ');
   const facts = [p.hq, p.employees && `${p.employees} staff`, p.raised && `${p.raised} raised`]
     .filter(Boolean).join(', ');
-  const tail = `via BuildList ${new Date().toISOString().slice(0, 10)}`;
+  const tail = `via BuildList ${localToday()}`;
   return oneLine([head, facts, tail].filter(Boolean).join(' — '));
 }
 
@@ -1448,8 +1451,14 @@ async function main(argv) {
   return 0;
 }
 
+// process.exitCode, not process.exit(): a run has made its requests by the
+// time main() settles, and on Windows Node 24 aborts when process.exit() runs
+// right after a request (nodejs/node#56645, the crash in #3788): it prints a
+// libuv assertion and exits with a crash code instead of the run's own. It
+// also lets a large YAML or --json result reach a pipe whole. The process ends
+// once nothing is pending.
 if (isMainModule(import.meta.url)) {
   main(process.argv.slice(2))
-    .then(code => process.exit(code))
-    .catch(err => { console.error(`harvest-buildlist: ${oneLine(err?.message ?? err)}`); process.exit(1); });
+    .then(code => { process.exitCode = code; })
+    .catch(err => { console.error(`harvest-buildlist: ${oneLine(err?.message ?? err)}`); process.exitCode = 1; });
 }
