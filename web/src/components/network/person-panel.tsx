@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Check, ExternalLink, Loader2, Pencil, Plus, RotateCcw, X } from "lucide-react";
+import { Check, ClipboardPaste, ExternalLink, Loader2, Pencil, Plus, RotateCcw, X } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,10 +21,116 @@ import { errorOf, networkAction, personId } from "@/components/network/network-a
 const INPUT =
   "w-full rounded-md border border-border bg-surface px-2 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-brand/50";
 
-const SOURCE_LABEL: Record<string, string> = { export: "LinkedIn export", search: "web search", pasted: "pasted", manual: "you" };
+const SOURCE_LABEL: Record<string, string> = { export: "LinkedIn export", search: "web search", pasted: "LinkedIn paste", manual: "you" };
 
 type Draft = { company: string; title: string; start: string; end: string; current: boolean };
 const EMPTY: Draft = { company: "", title: "", start: "", end: "", current: false };
+
+type Parsed = Draft & { include: boolean };
+
+/**
+ * Paste the Experience section copied off their LinkedIn profile, check the
+ * roles read from it, and add the ones you keep. network.mjs does the reading;
+ * nothing is saved until "Add".
+ */
+function ExperiencePaste({ personUrl, onAdded }: { personUrl: string; onAdded: (message: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [rows, setRows] = useState<Parsed[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function read() {
+    setBusy(true);
+    setError("");
+    const r = await networkAction({ action: "parse-experience", text });
+    setBusy(false);
+    if (!r.ok) return setError(errorOf(r, "Could not read that text."));
+    const roles = (r.body.roles as Array<Draft>) ?? [];
+    if (!roles.length) return setError("No roles found. Copy from the Experience heading down to the last job’s dates.");
+    setRows(roles.map((x) => ({ ...x, include: true })));
+  }
+
+  async function add() {
+    const keep = (rows ?? []).filter((x) => x.include && x.company.trim());
+    if (!keep.length) return;
+    setBusy(true);
+    setError("");
+    const r = await networkAction({
+      action: "history-add",
+      rows: keep.map((x) => ({
+        url: personUrl, company: x.company.trim(), title: x.title.trim(), start: x.start.trim(), end: x.current ? "" : x.end.trim(),
+        current: x.current, source: "pasted", status: "confirmed",
+      })),
+    });
+    setBusy(false);
+    if (!r.ok) return setError(errorOf(r, "Could not add those employers."));
+    const n = (k: string) => (Array.isArray(r.body[k]) ? (r.body[k] as unknown[]).length : 0);
+    setOpen(false);
+    setText("");
+    setRows(null);
+    await onAdded(`Added ${n("added")} employer(s)${n("merged") ? `, filled in ${n("merged")} already listed` : ""}${n("skipped") ? `, ${n("skipped")} already on file` : ""}.`);
+  }
+
+  const update = (i: number, patch: Partial<Parsed>) => setRows((rs) => (rs ?? []).map((x, j) => (j === i ? { ...x, ...patch } : x)));
+
+  if (!open) {
+    return (
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        <ClipboardPaste className="size-3.5" /> Paste from LinkedIn
+      </Button>
+    );
+  }
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border border-border bg-surface/50 p-3">
+      {rows ? (
+        <>
+          <p className="text-xs text-muted">Check each role, fix anything misread, untick what you don’t want.</p>
+          <ul className="space-y-2">
+            {rows.map((x, i) => (
+              <li key={i} className={cn("grid grid-cols-[auto_1fr_1fr] gap-1.5 rounded-md border border-border p-2", !x.include && "opacity-50")}>
+                <input type="checkbox" checked={x.include} onChange={(e) => update(i, { include: e.target.checked })} aria-label={`Include ${x.company}`} className="row-span-3 mt-2" />
+                <input className={INPUT} value={x.company} onChange={(e) => update(i, { company: e.target.value })} aria-label="Company" />
+                <input className={INPUT} value={x.title} onChange={(e) => update(i, { title: e.target.value })} placeholder="Title" aria-label="Title" />
+                <input className={INPUT} value={x.start} onChange={(e) => update(i, { start: e.target.value })} placeholder="Start" aria-label="Start year" />
+                <input className={INPUT} value={x.current ? "" : x.end} disabled={x.current} onChange={(e) => update(i, { end: e.target.value })} placeholder={x.current ? "now" : "End"} aria-label="End year" />
+                <label className="col-span-2 flex items-center gap-2 text-xs text-muted">
+                  <input type="checkbox" checked={x.current} onChange={(e) => update(i, { current: e.target.checked })} /> Works there now
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="flex gap-2">
+            <Button size="sm" disabled={busy || !rows.some((x) => x.include)} onClick={add}>
+              {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+              Add {rows.filter((x) => x.include).length}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setRows(null)}>
+              Back to text
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="text-xs text-muted">
+            On their LinkedIn profile, open Experience (“Show all” if there is one), select from the heading to the last job, copy, and paste here.
+          </p>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} className={cn(INPUT, "font-mono text-xs")} aria-label="Pasted Experience section" />
+          <div className="flex gap-2">
+            <Button size="sm" disabled={busy || !text.trim()} onClick={read}>
+              {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              Read roles
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      )}
+      {error ? <p className="text-xs text-red-700 dark:text-red-400">{error}</p> : null}
+    </div>
+  );
+}
 
 function EmployerForm({
   initial,
@@ -87,6 +193,7 @@ export function PersonPanel({
   const [showRejected, setShowRejected] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
 
   if (!person) return null;
   const id = personId(person);
@@ -170,6 +277,33 @@ export function PersonPanel({
             Save note
           </Button>
         ) : null}
+      </section>
+
+      <section className="mt-5">
+        <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-muted">Last contacted</h3>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            value={person.last_contacted || ""}
+            max={new Date().toLocaleDateString("en-CA")}
+            disabled={!!busy}
+            onChange={(e) => {
+              if (e.target.value) act("contacted", { action: "contacted", urls: [id], date: e.target.value }, "Could not save the date.");
+            }}
+            className={cn(INPUT, "w-auto")}
+            aria-label="Last contacted"
+          />
+          <Button variant="outline" size="sm" disabled={!!busy} onClick={() => act("contacted", { action: "contacted", urls: [id] }, "Could not save the date.")}>
+            Today
+          </Button>
+          {person.last_contacted ? (
+            <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => act("contacted", { action: "contacted", urls: [id], clear: true }, "Could not clear the date.")}>
+              Clear
+            </Button>
+          ) : (
+            <span className="text-xs text-faint">never</span>
+          )}
+        </div>
       </section>
 
       <section className="mt-5">
@@ -270,10 +404,20 @@ export function PersonPanel({
             />
           </div>
         ) : (
-          <Button variant="outline" size="sm" className="mt-2" onClick={() => setAdding(true)}>
-            <Plus className="size-3.5" /> Add employer
-          </Button>
+          <div className="mt-2 flex flex-wrap items-start gap-2">
+            <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
+              <Plus className="size-3.5" /> Add employer
+            </Button>
+            <ExperiencePaste
+              personUrl={id}
+              onAdded={async (message) => {
+                setInfo(message);
+                await onChanged();
+              }}
+            />
+          </div>
         )}
+        {info ? <p className="mt-2 text-xs text-muted">{info}</p> : null}
 
         {rejected.length ? (
           <div className="mt-3 text-xs">

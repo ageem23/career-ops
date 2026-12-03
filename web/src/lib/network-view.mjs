@@ -15,9 +15,68 @@
  * @typedef {{
  *   key: string, name: string, linkedin: string, closeness: string, history_complete: string,
  *   company: string, position: string, connected_on: string, in_export: string, notes: string,
- *   first_seen: string, updated: string, history_state: string, history: EmployerRow[]
+ *   first_seen: string, updated: string, first_name: string, last_name: string, last_contacted: string,
+ *   history_state: string, history: EmployerRow[]
  * }} NetworkPerson
  */
+
+export const CONTACT_FILTERS = [
+  { value: "any", label: "Any contact" },
+  { value: "never", label: "Never contacted" },
+  { value: "contacted", label: "Contacted" },
+];
+
+export const SORTS = [
+  { value: "name", label: "Last name", firstDir: "asc" },
+  { value: "company", label: "Company", firstDir: "asc" },
+  { value: "connected", label: "Connected", firstDir: "desc" },
+  { value: "contacted", label: "Last contacted", firstDir: "desc" },
+];
+
+const NAME_SUFFIX = /^(?:jr|sr|ii|iii|iv|v|phd|md|mba|cpa|pmp|esq|pe|cfa|csm|psm)\.?$/i;
+
+/**
+ * Last name for sorting: the export's Last Name column when the row has it
+ * (re-import fills it), else the last word of the display name with
+ * credentials ("Jane Doe, PMP", "John Smith Jr.") and emoji removed.
+ * @param {NetworkPerson} p
+ */
+export function lastNameKey(p) {
+  const fromExport = String(p.last_name ?? "").split(",")[0].trim();
+  if (fromExport) return fromExport.toLowerCase();
+  const words = String(p.name ?? "")
+    .split(",")[0]
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[^\p{L}\p{M}'’.\- ]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  while (words.length > 1 && NAME_SUFFIX.test(words.at(-1) ?? "")) words.pop();
+  return (words.at(-1) ?? "").toLowerCase();
+}
+
+/** @param {NetworkPerson} p @param {string} sort */
+function sortValue(p, sort) {
+  if (sort === "company") return (p.company || "").toLowerCase();
+  if (sort === "connected") return p.connected_on || "";
+  if (sort === "contacted") return p.last_contacted || "";
+  return lastNameKey(p);
+}
+
+/**
+ * Sorted copy. Blank values (no company, never contacted) always sort last,
+ * whichever way the column points; ties fall back to last name, then name.
+ * @param {NetworkPerson[]} people @param {string} sort @param {"asc" | "desc"} dir
+ */
+export function sortPeople(people, sort = "name", dir = "asc") {
+  const sign = dir === "desc" ? -1 : 1;
+  return [...people].sort((a, b) => {
+    const va = sortValue(a, sort);
+    const vb = sortValue(b, sort);
+    if (!va !== !vb) return va ? -1 : 1;
+    const primary = va.localeCompare(vb) * sign;
+    return primary || lastNameKey(a).localeCompare(lastNameKey(b)) || a.name.localeCompare(b.name);
+  });
+}
 
 export const CLOSENESS_OPTIONS = [
   { value: "close", label: "Close", key: "c" },
@@ -67,15 +126,23 @@ function matchesCloseness(p, closeness) {
   return c === closeness;
 }
 
+/** @param {NetworkPerson} p @param {string} contact */
+function matchesContact(p, contact) {
+  if (contact === "never") return !p.last_contacted;
+  if (contact === "contacted") return Boolean(p.last_contacted);
+  return true;
+}
+
 /**
  * @param {NetworkPerson[]} people
- * @param {{ closeness?: string, history?: string, query?: string }} filters
+ * @param {{ closeness?: string, history?: string, contact?: string, query?: string }} filters
  */
-export function filterPeople(people, { closeness = "active", history = "any", query = "" } = {}) {
+export function filterPeople(people, { closeness = "active", history = "any", contact = "any", query = "" } = {}) {
   const q = query.trim().toLowerCase();
   return people.filter((p) => {
     if (!matchesCloseness(p, closeness)) return false;
     if (history !== "any" && p.history_state !== history) return false;
+    if (!matchesContact(p, contact)) return false;
     if (!q) return true;
     const hay = [p.name, p.company, p.position, p.notes, ...p.history.filter((h) => h.status !== "rejected").map((h) => h.company)]
       .join(" ")
@@ -99,6 +166,7 @@ export function filterCounts(people, closeness = "active") {
   for (const f of HISTORY_FILTERS) {
     counts[`h:${f.value}`] = f.value === "any" ? inCloseness.length : inCloseness.filter((p) => p.history_state === f.value).length;
   }
+  for (const f of CONTACT_FILTERS) counts[`k:${f.value}`] = inCloseness.filter((p) => matchesContact(p, f.value)).length;
   return counts;
 }
 

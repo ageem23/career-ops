@@ -29,6 +29,8 @@
  *   node network.mjs set --url <url[,url…]> --closeness <unreviewed|close|know|skip> [--json]
  *   node network.mjs complete --url <url> [--undo] [--json]
  *   node network.mjs note --url <url> --text "<note>" [--json]
+ *   node network.mjs contacted --url <url[,url…]> [--date YYYY-MM-DD | --clear] [--json]   (default date: today)
+ *   node network.mjs parse-experience [--json]          (LinkedIn Experience text on stdin; prints roles, writes nothing)
  *   node network.mjs history-add --url <url> --company <name> [--title] [--start] [--end] [--current]
  *                                [--source manual|search|pasted] [--source-url <url>] [--proposed] [--json]
  *   node network.mjs history-add --stdin [--json]      (JSON array of rows on stdin)
@@ -53,8 +55,13 @@ export const HISTORY_STATES = ['not-started', 'needs-review', 'started', 'comple
 export const HISTORY_STATUSES = ['proposed', 'confirmed', 'rejected'];
 export const HISTORY_SOURCES = ['export', 'search', 'pasted', 'manual'];
 
-export const PEOPLE_COLUMNS = ['key', 'name', 'linkedin', 'closeness', 'history_complete', 'company', 'position',
+// The columns a people file must have. Columns added later (PEOPLE_ADDED) are
+// optional on read, so a file written before them still loads; the next write
+// adds them.
+const PEOPLE_REQUIRED = ['key', 'name', 'linkedin', 'closeness', 'history_complete', 'company', 'position',
   'connected_on', 'in_export', 'notes', 'first_seen', 'updated'];
+const PEOPLE_ADDED = ['first_name', 'last_name', 'last_contacted'];
+export const PEOPLE_COLUMNS = [...PEOPLE_REQUIRED, ...PEOPLE_ADDED];
 export const HISTORY_COLUMNS = ['id', 'key', 'company', 'title', 'start', 'end', 'current', 'source', 'source_url',
   'status', 'added'];
 
@@ -94,19 +101,19 @@ export function profileKey(url, name = '') {
 
 const cell = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
 
-function parseTsv(content, columns, label) {
+function parseTsv(content, columns, label, required = columns) {
   if (content == null) return [];
   const lines = String(content).replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.length);
   if (!lines.length) return [];
   const header = lines[0].split('\t').map((h) => h.trim());
-  const missing = columns.filter((c) => !header.includes(c));
+  const missing = required.filter((c) => !header.includes(c));
   if (missing.length) {
     // A malformed file is an error, never "empty": writing back would erase it.
     throw new NetworkError('MALFORMED', `${label} is missing column(s): ${missing.join(', ')}. Fix or move the file; nothing was written.`);
   }
   return lines.slice(1).map((line) => {
     const cells = line.split('\t');
-    const row = {};
+    const row = Object.fromEntries(columns.map((c) => [c, '']));
     header.forEach((h, i) => { row[h] = (cells[i] ?? '').trim(); });
     return row;
   });
@@ -116,7 +123,7 @@ function serializeTsv(rows, columns) {
   return [columns.join('\t'), ...rows.map((r) => columns.map((c) => cell(r[c])).join('\t'))].join('\n') + '\n';
 }
 
-export const parsePeople = (content) => parseTsv(content, PEOPLE_COLUMNS, 'data/network-people.tsv');
+export const parsePeople = (content) => parseTsv(content, PEOPLE_COLUMNS, 'data/network-people.tsv', PEOPLE_REQUIRED);
 export const parseHistory = (content) => parseTsv(content, HISTORY_COLUMNS, 'data/network-history.tsv')
   .map((r) => ({ ...r, id: Number(r.id) }));
 export const serializePeople = (rows) => serializeTsv(rows, PEOPLE_COLUMNS);
@@ -143,7 +150,8 @@ export function parseExport(text) {
     const name = [get('first'), get('last')].filter(Boolean).join(' ');
     const key = profileKey(get('url'), name);
     if (!name || !key) continue;
-    out.push({ key, name, linkedin: get('url'), company: get('company'), position: get('position'), connectedOn: parseConnectedOn(get('connected')).iso || '' });
+    out.push({ key, name, first: get('first'), last: get('last'), linkedin: get('url'), company: get('company'), position: get('position'),
+      connectedOn: parseConnectedOn(get('connected')).iso || '' });
   }
   return out;
 }
@@ -176,8 +184,8 @@ export function mergeExport(people, history, exportRows, today) {
     } else if (p.company !== e.company || p.position !== e.position || p.name !== e.name) {
       counts.updated++;
     }
-    Object.assign(p, { name: e.name, linkedin: e.linkedin || p.linkedin || '', company: e.company, position: e.position,
-      connected_on: e.connectedOn || p.connected_on || '', in_export: 'yes' });
+    Object.assign(p, { name: e.name, first_name: e.first ?? '', last_name: e.last ?? '', linkedin: e.linkedin || p.linkedin || '',
+      company: e.company, position: e.position, connected_on: e.connectedOn || p.connected_on || '', in_export: 'yes' });
 
     const current = hist.find((h) => h.key === e.key && h.source === 'export' && h.current === 'yes');
     if (!e.company) {
@@ -265,27 +273,113 @@ function requirePerson(people, url) {
 
 export function addHistoryRows(people, history, inputs, today) {
   let nextId = history.reduce((m, h) => Math.max(m, h.id || 0), 0) + 1;
+  const rows = history.map((h) => ({ ...h }));
   const added = [];
   const skipped = [];
+  const merged = [];
   for (const [i, raw] of inputs.entries()) {
     const p = requirePerson(people, raw.url ?? raw.linkedin ?? raw.key);
     const company = cell(raw.company);
     if (!company) throw new NetworkError('BAD_INPUT', `row ${i + 1}: company is required`);
     const source = raw.source ? String(raw.source) : 'manual';
     if (!HISTORY_SOURCES.includes(source) || source === 'export') throw new NetworkError('BAD_INPUT', `row ${i + 1}: source must be search, pasted or manual`);
-    // Already known (any status, rejected included, so a re-search does not
-    // re-propose what you turned down): skip.
-    if (history.concat(added).some((h) => h.key === p.key && sameCompany(h.company, company) && (h.start || '') === cell(raw.start))) {
-      skipped.push({ name: p.name, company });
+    const start = cell(raw.start);
+    const current = raw.current === true || raw.current === 'yes' ? 'yes' : '';
+    // The same job already on file: same company, and the same start year, or
+    // one side has no start year and both agree on whether it is current (the
+    // export's row for a current job never has one). Rejected rows count, so a
+    // re-search does not re-propose what you turned down.
+    const known = rows.find((h) => h.key === p.key && sameCompany(h.company, company)
+      && ((h.start || '') === start || ((!h.start || !start) && (h.current === 'yes') === (current === 'yes'))));
+    if (known) {
+      if (!known.start && start && known.status !== 'rejected') {
+        // Fill in what the known row lacks; never overwrite what it has.
+        known.start = start;
+        if (!known.end) known.end = cell(raw.end);
+        if (!known.title) known.title = cell(raw.title);
+        merged.push({ id: known.id, name: p.name, company: known.company });
+      } else {
+        skipped.push({ name: p.name, company });
+      }
       continue;
     }
     const status = raw.status ? String(raw.status) : (source === 'manual' ? 'confirmed' : 'proposed');
     if (!HISTORY_STATUSES.includes(status)) throw new NetworkError('BAD_INPUT', `row ${i + 1}: status must be ${HISTORY_STATUSES.join(', ')}`);
-    added.push({ id: nextId++, key: p.key, company, title: cell(raw.title), start: cell(raw.start), end: cell(raw.end),
-      current: raw.current === true || raw.current === 'yes' ? 'yes' : '', source, source_url: cell(raw.source_url ?? raw.sourceUrl),
-      status, added: today });
+    const row = { id: nextId++, key: p.key, company, title: cell(raw.title), start, end: current ? '' : cell(raw.end),
+      current, source, source_url: cell(raw.source_url ?? raw.sourceUrl), status, added: today };
+    rows.push(row);
+    added.push(row);
   }
-  return { history: [...history, ...added], added, skipped };
+  return { history: rows, added, skipped, merged };
+}
+
+// --- Pasted LinkedIn experience ---------------------------------------------
+
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?';
+const DATE_RANGE = new RegExp(`^(?:${MONTH}\\s+)?(\\d{4})\\s*[-–—]\\s*(?:(present|current|now)|(?:${MONTH}\\s+)?(\\d{4}))(?:\\s*·.*)?$`, 'i');
+const DURATION = /^(?:(?:full|part)[- ]time\s*·\s*)?(?:\d+\s*(?:yrs?|years?)(?:\s+\d+\s*(?:mos?|months?))?|\d+\s*(?:mos?|months?))$/i;
+const EMPLOYMENT = /^(?:full[- ]time|part[- ]time|contract|contractor|self[- ]employed|freelance|internship|apprenticeship|seasonal|permanent|temporary)$/i;
+const SECTION_END = /^(?:education|licenses?\s*&\s*certifications|volunteering|volunteer experience|skills|recommendations|projects|publications|honors\s*&\s*awards|courses|languages|interests|activity)$/i;
+
+/** LinkedIn's copied text often doubles each line ("TitleTitle"), joined or on two lines. */
+function undouble(line) {
+  const t = line.trim();
+  if (t.length % 2 === 0 && t.length >= 4 && t.slice(0, t.length / 2) === t.slice(t.length / 2)) return t.slice(0, t.length / 2).trim();
+  return t;
+}
+
+const splitDot = (line) => {
+  const i = line.lastIndexOf(' · ');
+  return i === -1 ? [line, ''] : [line.slice(0, i).trim(), line.slice(i + 3).trim()];
+};
+
+/**
+ * Roles from the Experience section copied off a LinkedIn profile. Each role
+ * is anchored on its date line ("Jan 2020 - Present · 4 yrs"); the title and
+ * company sit just above it, either as "Title / Company · Full-time" (one role
+ * at a company) or under a company header with a total duration (several
+ * roles at one company). A heuristic: the page shows the result as an
+ * editable preview, and nothing is saved until you add it.
+ */
+export function parseExperience(text) {
+  const raw = String(text ?? '').replace(/\r/g, '').split('\n').map(undouble).filter(Boolean);
+  const lines = raw.filter((l, i) => i === 0 || l !== raw[i - 1]);
+  const roles = [];
+  let group = '';
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (SECTION_END.test(line) && roles.length) break;
+    if (DURATION.test(line) && i > 0) {
+      group = lines[i - 1];
+      continue;
+    }
+    const m = line.match(DATE_RANGE);
+    if (!m) continue;
+    const p1 = lines[i - 1] ?? '';
+    const p2 = lines[i - 2] ?? '';
+    let title = '';
+    let company = '';
+    const [head, tail] = splitDot(p1);
+    if (tail && EMPLOYMENT.test(tail)) {
+      // Title / "Company · Full-time": one role at that company.
+      company = head;
+      title = p2;
+      group = '';
+    } else if (EMPLOYMENT.test(p1)) {
+      title = p2;
+      company = group;
+    } else if (group) {
+      title = p1;
+      company = group;
+    } else {
+      company = p1;
+      title = p2;
+    }
+    if (!company || DATE_RANGE.test(company) || DURATION.test(company)) continue;
+    if (DATE_RANGE.test(title) || DURATION.test(title) || /^experience$/i.test(title)) title = '';
+    roles.push({ company, title, start: m[1], end: m[2] ? '' : (m[3] ?? ''), current: Boolean(m[2]) });
+  }
+  return roles;
 }
 
 // --- I/O ---------------------------------------------------------------------
@@ -338,6 +432,12 @@ const USAGE = readFileSync(new URL(import.meta.url), 'utf-8').match(/\* Run:\n([
 
 const csvList = (v) => String(v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
+function isIsoDate(v) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
 function readStdin() {
   try {
     return readFileSync(0, 'utf-8');
@@ -374,8 +474,8 @@ async function main(argv) {
     return 0;
   }
   const valueFlags = ['--csv', '--closeness', '--history', '--url', '--text', '--company', '--title', '--start', '--end',
-    '--source', '--source-url', '--id', '--status'];
-  const boolFlags = ['--json', '--summary', '--undo', '--current', '--past', '--proposed', '--stdin', '--include-weak', '--help'];
+    '--source', '--source-url', '--id', '--status', '--date'];
+  const boolFlags = ['--json', '--summary', '--undo', '--current', '--past', '--proposed', '--stdin', '--include-weak', '--clear', '--help'];
   validateFlags(args, [...valueFlags, ...boolFlags], USAGE, { valueFlags, usageExitCode: 2 });
   const json = hasFlag(args, '--json');
   const out = (obj, text) => (json ? console.log(JSON.stringify(obj, null, 2)) : console.log(text ?? JSON.stringify(obj, null, 2)));
@@ -429,6 +529,25 @@ async function main(argv) {
       out({ ok: true }, 'Note saved.');
       return 0;
     }
+    case 'contacted': {
+      const urls = csvList(flagValue(args, '--url'));
+      if (!urls.length) throw new NetworkError('BAD_INPUT', '--url is required');
+      const clear = hasFlag(args, '--clear');
+      const date = clear ? '' : (flagValue(args, '--date') || today);
+      if (!clear && !isIsoDate(date)) throw new NetworkError('BAD_INPUT', '--date must be a real date in YYYY-MM-DD form');
+      if (date > today) throw new NetworkError('BAD_INPUT', '--date cannot be in the future');
+      await mutate(paths, (s) => {
+        for (const u of urls) Object.assign(requirePerson(s.people, u), { last_contacted: date, updated: today });
+        return { people: s.people };
+      });
+      out({ ok: true, updated: urls.length, date }, clear ? `Cleared last-contacted for ${urls.length}.` : `Marked ${urls.length} contacted on ${date}.`);
+      return 0;
+    }
+    case 'parse-experience': {
+      const roles = parseExperience(readStdin());
+      out({ ok: true, roles }, roles.map((r) => `${r.company} · ${r.title || '(no title)'} · ${r.start}–${r.current ? 'now' : r.end || '?'}`).join('\n') || '(no roles found)');
+      return 0;
+    }
     case 'history-add': {
       let inputs;
       if (hasFlag(args, '--stdin')) {
@@ -447,7 +566,8 @@ async function main(argv) {
         }];
       }
       const result = await mutate(paths, (s) => addHistoryRows(s.people, s.history, inputs, today));
-      out({ ok: true, added: result.added, skipped: result.skipped }, `Added ${result.added.length} employer row(s)${result.skipped.length ? `, skipped ${result.skipped.length} already known` : ''}.`);
+      out({ ok: true, added: result.added, skipped: result.skipped, merged: result.merged },
+        `Added ${result.added.length} employer row(s)${result.merged.length ? `, filled in ${result.merged.length} known` : ''}${result.skipped.length ? `, skipped ${result.skipped.length} already known` : ''}.`);
       return 0;
     }
     case 'history-set': {

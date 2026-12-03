@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   profileKey, parseExport, mergeExport, historyState, lookupCompany, addHistoryRows,
-  parsePeople, serializePeople, NetworkError,
+  parsePeople, serializePeople, parseExperience, PEOPLE_COLUMNS, NetworkError,
 } from '../network.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -143,6 +143,107 @@ test('CLI round trip in a temporary data root', () => {
     assert.equal(run('lookup', '--company', 'Globex').body.past.length, 0);
     assert.match(readFileSync(join(root, 'data', 'network-people.tsv'), 'utf8'), /^key\tname\t/);
     assert.equal(run('note', '--url', 'https://www.linkedin.com/in/nobody', '--text', 'x').status, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a people file written before the newer columns still loads, and the next write adds them', () => {
+  const old = 'key\tname\tlinkedin\tcloseness\thistory_complete\tcompany\tposition\tconnected_on\tin_export\tnotes\tfirst_seen\tupdated\n'
+    + 'li:jane\tJane Doe\thttps://linkedin.com/in/jane\tclose\t\tAcme\tVP\t2021-08-14\tyes\t\t2026-12-01\t2026-12-01\n';
+  const [jane] = parsePeople(old);
+  assert.equal(jane.closeness, 'close');
+  assert.equal(jane.last_contacted, '');
+  assert.equal(serializePeople([jane]).split('\n')[0], PEOPLE_COLUMNS.join('\t'));
+});
+
+test('import records first and last name from the export', () => {
+  const { people } = mergeExport([], [], parseExport(CSV), '2026-12-01');
+  const jane = people.find((p) => p.name === 'Jane Doe');
+  assert.equal(jane.first_name, 'Jane');
+  assert.equal(jane.last_name, 'Doe');
+});
+
+const PASTE_SINGLE = `Experience
+Experience
+VP EngineeringVP Engineering
+Acme Corp · Full-timeAcme Corp · Full-time
+Jan 2021 - Present · 3 yrs 11 mosJan 2021 - Present · 3 yrs 11 mos
+Chicago, Illinois, United StatesChicago, Illinois, United States
+Led the platform organization through two reorganizations.
+Engineering Manager
+Engineering Manager
+Globex Corporation · Contract
+Mar 2016 – Dec 2020 · 4 yrs 10 mos
+Skills: Leadership · Kubernetes`;
+
+const PASTE_GROUPED = `Initech
+Initech
+6 yrs 2 mos
+6 yrs 2 mos
+Senior Engineer
+Senior Engineer
+Full-time
+Jan 2012 - Feb 2016 · 4 yrs 2 mos
+Engineer
+Engineer
+2010 - 2012 · 2 yrs
+Education
+State University
+Bachelor of Science
+2006 - 2010`;
+
+test('parseExperience reads one-role entries, doubled lines and en dashes', () => {
+  assert.deepEqual(parseExperience(PASTE_SINGLE), [
+    { company: 'Acme Corp', title: 'VP Engineering', start: '2021', end: '', current: true },
+    { company: 'Globex Corporation', title: 'Engineering Manager', start: '2016', end: '2020', current: false },
+  ]);
+});
+
+test('parseExperience reads several roles under one company and stops at Education', () => {
+  assert.deepEqual(parseExperience(PASTE_GROUPED), [
+    { company: 'Initech', title: 'Senior Engineer', start: '2012', end: '2016', current: false },
+    { company: 'Initech', title: 'Engineer', start: '2010', end: '2012', current: false },
+  ]);
+  assert.deepEqual(parseExperience('nothing here\nat all'), []);
+});
+
+test('a pasted current job fills in the export row instead of duplicating it', () => {
+  const { people, history } = mergeExport([], [], parseExport(CSV), '2026-12-01');
+  const r = addHistoryRows(people, history, [
+    { url: 'https://linkedin.com/in/janedoe', company: 'Siemens', title: 'Director', start: '2021', current: true, source: 'pasted', status: 'confirmed' },
+    { url: 'https://linkedin.com/in/janedoe', company: 'Globex', start: '2016', end: '2020', source: 'pasted', status: 'confirmed' },
+  ], '2026-12-02');
+  assert.equal(r.added.length, 1);
+  assert.equal(r.merged.length, 1);
+  const siemens = r.history.find((h) => h.company.startsWith('Siemens'));
+  assert.equal(siemens.source, 'export');
+  assert.equal(siemens.start, '2021');
+  assert.equal(siemens.title, 'Director, Platform Engineering', 'what the known row has is never overwritten');
+  assert.equal(history.find((h) => h.company.startsWith('Siemens')).start, '', 'the input array is not mutated');
+});
+
+test('CLI: contacted sets, validates and clears the date', () => {
+  const root = mkdtempSync(join(tmpdir(), 'co-network-'));
+  try {
+    mkdirSync(join(root, 'data'), { recursive: true });
+    writeFileSync(join(root, 'data', 'Connections.csv'), CSV);
+    const run = (...args) => {
+      const r = spawnSync(process.execPath, [join(ROOT, 'network.mjs'), ...args, '--json'], {
+        cwd: ROOT, encoding: 'utf8', env: { ...process.env, CAREER_OPS_ROOT: root },
+      });
+      return { status: r.status, body: r.stdout ? JSON.parse(r.stdout) : null };
+    };
+    run('import');
+    const url = '--url=https://www.linkedin.com/in/janedoe';
+    assert.equal(run('contacted', url, '--date=2026-11-30').status, 0);
+    assert.equal(run('list').body.people.find((p) => p.name === 'Jane Doe').last_contacted, '2026-11-30');
+    assert.equal(run('contacted', url, '--date=2026-02-30').status, 2);
+    assert.equal(run('contacted', url, '--date=2999-01-01').status, 2);
+    assert.equal(run('contacted', url, '--clear').status, 0);
+    assert.equal(run('list').body.people.find((p) => p.name === 'Jane Doe').last_contacted, '');
+    const parsed = spawnSync(process.execPath, [join(ROOT, 'network.mjs'), 'parse-experience', '--json'], { input: PASTE_GROUPED, encoding: 'utf8' });
+    assert.equal(JSON.parse(parsed.stdout).roles.length, 2);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

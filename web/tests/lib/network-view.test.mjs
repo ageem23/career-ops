@@ -1,7 +1,7 @@
 // Network page helpers (personal extension): filters, chip counts, triage order.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { employerYears, filterCounts, filterPeople, profileHref, splitEmployers, triageQueue } from "../../src/lib/network-view.mjs";
+import { employerYears, filterCounts, filterPeople, lastNameKey, profileHref, sortPeople, splitEmployers, triageQueue } from "../../src/lib/network-view.mjs";
 
 const row = (over) => ({
   id: 1, key: "", company: "", title: "", start: "", end: "", current: "", source: "manual", source_url: "", status: "confirmed", added: "", ...over,
@@ -57,4 +57,37 @@ test("profileHref only returns web links", () => {
   assert.equal(profileHref("javascript:alert(1)"), "");
   assert.equal(profileHref("https://example.com/bio"), "https://example.com/bio");
   assert.equal(profileHref(""), "");
+});
+
+test("lastNameKey: export column first, else the display name without credentials", () => {
+  assert.equal(lastNameKey(person({ name: "Jane Doe", last_name: "Doe-Smith" })), "doe-smith");
+  assert.equal(lastNameKey(person({ name: "Jane Doe, PMP" })), "doe");
+  assert.equal(lastNameKey(person({ name: "John Smith Jr." })), "smith");
+  assert.equal(lastNameKey(person({ name: "Ana Ruiz 🚀 (she/her)" })), "ruiz");
+  assert.equal(lastNameKey(person({ name: "Cher" })), "cher");
+});
+
+test("sortPeople: last name by default; blanks last whichever way a column points", () => {
+  const ppl = [
+    person({ name: "Zoe Adams", company: "Zeta", connected_on: "2020-01-01", last_contacted: "" }),
+    person({ name: "Amy Young", company: "", connected_on: "2024-05-01", last_contacted: "2026-11-01" }),
+    person({ name: "Bob Brown", company: "Acme", connected_on: "", last_contacted: "2026-01-15" }),
+  ];
+  const names = (list) => list.map((p) => p.name);
+  assert.deepEqual(names(sortPeople(ppl)), ["Zoe Adams", "Bob Brown", "Amy Young"]);
+  assert.deepEqual(names(sortPeople(ppl, "company", "asc")), ["Bob Brown", "Zoe Adams", "Amy Young"]);
+  assert.deepEqual(names(sortPeople(ppl, "company", "desc")), ["Zoe Adams", "Bob Brown", "Amy Young"]);
+  assert.deepEqual(names(sortPeople(ppl, "connected", "desc")), ["Amy Young", "Zoe Adams", "Bob Brown"]);
+  assert.deepEqual(names(sortPeople(ppl, "contacted", "desc")), ["Amy Young", "Bob Brown", "Zoe Adams"]);
+  assert.deepEqual(names(sortPeople(ppl, "contacted", "asc")), ["Bob Brown", "Amy Young", "Zoe Adams"]);
+});
+
+test("contact filter and its chip counts", () => {
+  const ppl = [person({ name: "A", closeness: "close", last_contacted: "2026-11-01" }), person({ name: "B", closeness: "close" }), person({ name: "C", closeness: "skip" })];
+  assert.deepEqual(filterPeople(ppl, { contact: "never" }).map((p) => p.name), ["B"]);
+  assert.deepEqual(filterPeople(ppl, { contact: "contacted" }).map((p) => p.name), ["A"]);
+  const c = filterCounts(ppl, "close");
+  assert.equal(c["k:never"], 1);
+  assert.equal(c["k:contacted"], 1);
+  assert.equal(c["k:any"], 2);
 });

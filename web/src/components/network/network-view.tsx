@@ -1,20 +1,23 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ExternalLink, Loader2, RefreshCw, Search, Sparkles, UserX } from "lucide-react";
+import { ArrowDown, ArrowUp, ExternalLink, Loader2, RefreshCw, Search, Sparkles, UserX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import {
   CLOSENESS_FILTERS,
   CLOSENESS_OPTIONS,
+  CONTACT_FILTERS,
   HISTORY_FILTERS,
+  SORTS,
   closenessLabel,
   filterCounts,
   filterPeople,
   historyLabel,
   historyTone,
   profileHref,
+  sortPeople,
   triageQueue,
   type NetworkPerson,
 } from "@/lib/network-view.mjs";
@@ -40,6 +43,9 @@ export function NetworkView({
   const [people, setPeople] = useState(initialPeople);
   const [closeness, setCloseness] = useState(initialPeople.some((p) => p.closeness === "close") ? "close" : "active");
   const [history, setHistory] = useState("any");
+  const [contact, setContact] = useState("any");
+  const [sort, setSort] = useState("name");
+  const [dir, setDir] = useState<"asc" | "desc">("asc");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -49,7 +55,30 @@ export function NetworkView({
   const [message, setMessage] = useState(initialError);
 
   const counts = useMemo(() => filterCounts(people, closeness), [people, closeness]);
-  const shown = useMemo(() => filterPeople(people, { closeness, history, query }), [people, closeness, history, query]);
+  const shown = useMemo(
+    () => sortPeople(filterPeople(people, { closeness, history, contact, query }), sort, dir),
+    [people, closeness, history, contact, query, sort, dir],
+  );
+
+  function sortBy(value: string) {
+    if (value === sort) setDir((d) => (d === "asc" ? "desc" : "asc"));
+    else {
+      setSort(value);
+      setDir((SORTS.find((s) => s.value === value)?.firstDir as "asc" | "desc") ?? "asc");
+    }
+  }
+
+  const sortHeader = (value: string, label: string) => {
+    const active = sort === value;
+    return (
+      <th key={value} className="px-3 py-2" aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : "none"}>
+        <button type="button" onClick={() => sortBy(value)} className={cn("inline-flex items-center gap-1 uppercase tracking-[0.12em] hover:text-brand-text", active && "text-brand-text")}>
+          {label}
+          {active ? dir === "asc" ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" /> : null}
+        </button>
+      </th>
+    );
+  };
   const unreviewed = useMemo(() => triageQueue(people), [people]);
   const open = openKey ? people.find((p) => p.key === openKey) ?? null : null;
 
@@ -68,6 +97,19 @@ export function NetworkView({
       setMessage(`Imported ${b.total} connections: ${b.added} new, ${b.updated} updated, ${b.moved} changed employer, ${b.missing} no longer in the export.`);
       await reload();
     } else setMessage(errorOf(r, "Import failed. Nothing was changed."));
+    setBusy("");
+  }
+
+  async function bulkContacted() {
+    const targets = people.filter((p) => selected.has(p.key));
+    if (!targets.length) return;
+    setBusy("bulk");
+    setMessage("");
+    const r = await networkAction({ action: "contacted", urls: targets.map(personId) });
+    if (r.ok) {
+      setSelected(new Set());
+      await reload();
+    } else setMessage(errorOf(r, "Could not mark those people contacted."));
     setBusy("");
   }
 
@@ -97,7 +139,7 @@ export function NetworkView({
   const allVisibleSelected = visible.length > 0 && visible.every((p) => selected.has(p.key));
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-10">
+    <div className="mx-auto max-w-7xl px-6 py-10">
       <div className="flex flex-wrap items-end gap-4">
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-2xl tracking-tight text-landing">Network</h1>
@@ -171,6 +213,21 @@ export function NetworkView({
                 {f.label} <span className="tabular-nums text-faint">{counts[`h:${f.value}`] ?? 0}</span>
               </button>
             ))}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {CONTACT_FILTERS.map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                onClick={() => {
+                  setContact(f.value);
+                  setLimit(PAGE);
+                }}
+                className={contact === f.value ? ON : OFF}
+              >
+                {f.label} <span className="tabular-nums text-faint">{counts[`k:${f.value}`] ?? 0}</span>
+              </button>
+            ))}
             <label className="relative ml-auto w-full sm:w-64">
               <span className="sr-only">Search name or company</span>
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint" />
@@ -195,6 +252,10 @@ export function NetworkView({
                   {o.label}
                 </Button>
               ))}
+              <span className="mx-1 h-5 w-px bg-border" aria-hidden="true" />
+              <Button variant="outline" size="sm" disabled={busy === "bulk"} onClick={bulkContacted}>
+                Mark contacted today
+              </Button>
               <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setSelected(new Set())}>
                 Clear
               </Button>
@@ -222,8 +283,11 @@ export function NetworkView({
                       }
                     />
                   </th>
-                  <th className="px-3 py-2">Name</th>
-                  <th className="px-3 py-2">Now</th>
+                  {sortHeader("name", "Name")}
+                  <th className="px-3 py-2">Title</th>
+                  {sortHeader("company", "Company")}
+                  {sortHeader("connected", "Connected")}
+                  {sortHeader("contacted", "Last contacted")}
                   <th className="px-3 py-2">Closeness</th>
                   <th className="px-3 py-2">History</th>
                 </tr>
@@ -262,10 +326,11 @@ export function NetworkView({
                         ) : null}
                         {p.notes ? <p className="mt-0.5 line-clamp-1 text-xs text-muted">{p.notes}</p> : null}
                       </td>
-                      <td className="px-3 py-2 text-muted">
-                        {p.position ? <span className="text-foreground">{p.position}</span> : null}
-                        {p.position && p.company ? " @ " : ""}
-                        {p.company || (p.position ? "" : <span className="text-faint">no employer listed</span>)}
+                      <td className="px-3 py-2 text-foreground">{p.position || <span className="text-faint">—</span>}</td>
+                      <td className="px-3 py-2 text-foreground">{p.company || <span className="text-faint">none listed</span>}</td>
+                      <td className="whitespace-nowrap px-3 py-2 tabular-nums text-muted">{p.connected_on || "—"}</td>
+                      <td className="whitespace-nowrap px-3 py-2 tabular-nums">
+                        {p.last_contacted ? <span className="text-foreground">{p.last_contacted}</span> : <span className="text-faint">never</span>}
                       </td>
                       <td className="px-3 py-2">{closenessLabel(p.closeness)}</td>
                       <td className="px-3 py-2">
@@ -277,7 +342,7 @@ export function NetworkView({
                 })}
                 {!visible.length ? (
                   <tr>
-                    <td colSpan={5} className="px-3 py-8 text-center text-sm text-muted">
+                    <td colSpan={8} className="px-3 py-8 text-center text-sm text-muted">
                       Nobody matches these filters.
                     </td>
                   </tr>

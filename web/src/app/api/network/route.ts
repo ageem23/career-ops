@@ -57,6 +57,26 @@ export async function POST(req: Request) {
       args = ["note", `--url=${url}`, `--text=${text}`];
       break;
     }
+    case "contacted": {
+      const urls = Array.isArray(body.urls) ? body.urls.map((u) => str(u)).filter((u): u is string => !!u) : [];
+      if (!urls.length || urls.length > MAX_URLS) return bad(`urls must list 1 to ${MAX_URLS} profiles`);
+      if (urls.some((u) => u.includes(","))) return bad("a profile URL cannot contain a comma");
+      args = ["contacted", `--url=${urls.join(",")}`];
+      if (body.clear === true) args.push("--clear");
+      else if (body.date != null) {
+        const date = str(body.date, 10);
+        if (!date) return bad("date must be YYYY-MM-DD");
+        args.push(`--date=${date}`);
+      }
+      break;
+    }
+    case "parse-experience": {
+      const text = str(body.text, 100_000);
+      if (!text || !text.trim()) return bad("paste the Experience section first");
+      args = ["parse-experience"];
+      stdin = text;
+      break;
+    }
     case "history-add": {
       const rows = Array.isArray(body.rows) ? body.rows : null;
       if (!rows || !rows.length || rows.length > 100) return bad("rows must list 1 to 100 employers");
