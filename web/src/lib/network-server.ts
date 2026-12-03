@@ -1,0 +1,61 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { careerOpsRoot, rootScript } from "@/lib/career-ops";
+import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
+import type { NetworkPerson } from "@/lib/network-view.mjs";
+
+// The Network page orchestrates the root network.mjs (personal extension):
+// every read and write goes through that script, which owns the file format,
+// the lock and every rule. Nothing here touches data/network-*.tsv directly.
+
+export type NetworkResult = { ok: boolean; status: number; body: Record<string, unknown> };
+
+export function runNetwork(args: string[], stdin?: string): Promise<NetworkResult> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [rootScript("network"), ...args, "--json"], {
+      cwd: resolveCodeRoot(process.cwd(), process.env),
+      env: process.env,
+      windowsHide: true,
+    });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (c: Buffer) => (out += c.toString()));
+    child.stderr.on("data", (c: Buffer) => (err += c.toString()));
+    const killer = setTimeout(() => child.kill("SIGTERM"), 30_000);
+    child.on("error", () => {
+      clearTimeout(killer);
+      resolve({ ok: false, status: 500, body: { error: "Could not start network.mjs." } });
+    });
+    child.on("close", (code) => {
+      clearTimeout(killer);
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse(out);
+      } catch {
+        body = { error: err.trim() || `network.mjs exited ${code}` };
+      }
+      // Exit 2 is bad input (a 400); 1 is not-found or a failed write.
+      const status = code === 0 ? 200 : code === 2 ? 400 : /^No /.test(String(body.error ?? "")) ? 404 : 500;
+      resolve({ ok: code === 0, status, body });
+    });
+    if (stdin != null) child.stdin.write(stdin);
+    child.stdin.end();
+  });
+}
+
+export async function readNetwork(): Promise<{ people: NetworkPerson[]; error: string }> {
+  const r = await runNetwork(["list"]);
+  if (!r.ok) return { people: [], error: String(r.body.error ?? "Could not read your network.") };
+  return { people: (r.body.people as NetworkPerson[]) ?? [], error: "" };
+}
+
+/** The export on disk, so the page can say when it was last downloaded. */
+export function exportInfo(): { exists: boolean; modified: string } {
+  try {
+    const stat = fs.statSync(/* turbopackIgnore: true */ path.join(careerOpsRoot(), "data", "Connections.csv"));
+    return { exists: true, modified: stat.mtime.toISOString().slice(0, 10) };
+  } catch {
+    return { exists: false, modified: "" };
+  }
+}
