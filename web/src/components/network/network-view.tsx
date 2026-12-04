@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ExternalLink, Loader2, RefreshCw, Search, Sparkles, UserX } from "lucide-react";
+import { ArrowDown, ArrowUp, ClipboardPaste, ExternalLink, Loader2, RefreshCw, Search, Sparkles, UserX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
@@ -24,6 +24,7 @@ import {
 import { errorOf, fetchPeople, networkAction, personId } from "@/components/network/network-api";
 import { PersonPanel } from "@/components/network/person-panel";
 import { TriageDialog } from "@/components/network/triage-dialog";
+import { HistoryPromptActions, ResearchReplyDialog } from "@/components/network/research-reply";
 
 const CHIP = "rounded-full border px-3 py-1 text-xs font-medium transition-colors max-sm:min-h-[44px]";
 const ON = `${CHIP} border-brand/40 bg-brand-soft text-brand-text`;
@@ -35,10 +36,12 @@ export function NetworkView({
   initialPeople,
   initialError,
   exportFile,
+  claudeUrl,
 }: {
   initialPeople: NetworkPerson[];
   initialError: string;
   exportFile: { exists: boolean; modified: string };
+  claudeUrl: string;
 }) {
   const [people, setPeople] = useState(initialPeople);
   const [closeness, setCloseness] = useState(initialPeople.some((p) => p.closeness === "close") ? "close" : "active");
@@ -52,6 +55,8 @@ export function NetworkView({
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [triage, setTriage] = useState<NetworkPerson[] | null>(null);
   const [busy, setBusy] = useState("");
+  // The reply dialog, and the person whose panel to reopen after it (it closes while you paste).
+  const [pasting, setPasting] = useState<{ returnTo: string | null } | null>(null);
   const [message, setMessage] = useState(initialError);
 
   const counts = useMemo(() => filterCounts(people, closeness), [people, closeness]);
@@ -156,6 +161,12 @@ export function NetworkView({
               <span className="font-mono">Connections.csv</span> · {exportFile.modified} · {people.length} people
             </span>
           ) : null}
+          {people.length ? (
+            <Button variant="outline" size="sm" onClick={() => setPasting({ returnTo: null })} title="Add employers from a Claude history-research reply">
+              <ClipboardPaste className="size-3.5" />
+              Paste Claude’s reply
+            </Button>
+          ) : null}
           <Button variant="outline" size="sm" onClick={runImport} disabled={!exportFile.exists || busy === "import"}>
             {busy === "import" ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
             {people.length ? "Re-import" : "Import"}
@@ -259,6 +270,9 @@ export function NetworkView({
               <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setSelected(new Set())}>
                 Clear
               </Button>
+              <div className="basis-full border-t border-brand/20 pt-2">
+                <HistoryPromptActions people={people.filter((p) => selected.has(p.key))} claudeUrl={claudeUrl} />
+              </div>
             </div>
           ) : null}
 
@@ -360,7 +374,32 @@ export function NetworkView({
         </>
       )}
 
-      <PersonPanel key={open?.key ?? "none"} person={open} onClose={() => setOpenKey(null)} onChanged={reload} />
+      <PersonPanel
+        key={open?.key ?? "none"}
+        person={open}
+        claudeUrl={claudeUrl}
+        onClose={() => setOpenKey(null)}
+        onChanged={reload}
+        onPasteReply={() => {
+          setPasting({ returnTo: openKey });
+          setOpenKey(null);
+        }}
+      />
+      {pasting ? (
+        <ResearchReplyDialog
+          people={people}
+          onClose={() => {
+            setOpenKey(pasting.returnTo);
+            setPasting(null);
+          }}
+          onAdded={async (msg) => {
+            setMessage(msg);
+            await reload();
+            setOpenKey(pasting.returnTo);
+            setPasting(null);
+          }}
+        />
+      ) : null}
       {triage ? (
         <TriageDialog
           queue={triage}

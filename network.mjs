@@ -33,7 +33,8 @@
  *   node network.mjs parse-experience [--json]          (LinkedIn Experience text on stdin; prints roles, writes nothing)
  *   node network.mjs history-add --url <url> --company <name> [--title] [--start] [--end] [--current]
  *                                [--source manual|search|pasted] [--source-url <url>] [--proposed] [--json]
- *   node network.mjs history-add --stdin [--json]      (JSON array of rows on stdin)
+ *   node network.mjs history-add --stdin [--json]      (JSON array of rows on stdin; a row may carry
+ *                                                       source_url and evidence, a line on what the source says)
  *   node network.mjs history-set --id <n> --status <confirmed|rejected|proposed>
  *                                [--company] [--title] [--start] [--end] [--current|--past] [--json]
  *   node network.mjs lookup --company <name> [--include-weak] [--summary|--json]
@@ -62,8 +63,11 @@ const PEOPLE_REQUIRED = ['key', 'name', 'linkedin', 'closeness', 'history_comple
   'connected_on', 'in_export', 'notes', 'first_seen', 'updated'];
 const PEOPLE_ADDED = ['first_name', 'last_name', 'last_contacted'];
 export const PEOPLE_COLUMNS = [...PEOPLE_REQUIRED, ...PEOPLE_ADDED];
-export const HISTORY_COLUMNS = ['id', 'key', 'company', 'title', 'start', 'end', 'current', 'source', 'source_url',
+const HISTORY_REQUIRED = ['id', 'key', 'company', 'title', 'start', 'end', 'current', 'source', 'source_url',
   'status', 'added'];
+// evidence: one line on what the source says, for a web-search suggestion.
+const HISTORY_ADDED = ['evidence'];
+export const HISTORY_COLUMNS = [...HISTORY_REQUIRED, ...HISTORY_ADDED];
 
 export class NetworkError extends Error {
   constructor(code, message) {
@@ -124,7 +128,7 @@ function serializeTsv(rows, columns) {
 }
 
 export const parsePeople = (content) => parseTsv(content, PEOPLE_COLUMNS, 'data/network-people.tsv', PEOPLE_REQUIRED);
-export const parseHistory = (content) => parseTsv(content, HISTORY_COLUMNS, 'data/network-history.tsv')
+export const parseHistory = (content) => parseTsv(content, HISTORY_COLUMNS, 'data/network-history.tsv', HISTORY_REQUIRED)
   .map((r) => ({ ...r, id: Number(r.id) }));
 export const serializePeople = (rows) => serializeTsv(rows, PEOPLE_COLUMNS);
 export const serializeHistory = (rows) => serializeTsv(rows, HISTORY_COLUMNS);
@@ -271,6 +275,8 @@ function requirePerson(people, url) {
   return p;
 }
 
+const MAX_EVIDENCE = 400;
+
 export function addHistoryRows(people, history, inputs, today) {
   let nextId = history.reduce((m, h) => Math.max(m, h.id || 0), 0) + 1;
   const rows = history.map((h) => ({ ...h }));
@@ -297,6 +303,8 @@ export function addHistoryRows(people, history, inputs, today) {
         known.start = start;
         if (!known.end) known.end = cell(raw.end);
         if (!known.title) known.title = cell(raw.title);
+        if (!known.source_url) known.source_url = cell(raw.source_url ?? raw.sourceUrl);
+        if (!known.evidence) known.evidence = cell(raw.evidence).slice(0, MAX_EVIDENCE);
         merged.push({ id: known.id, name: p.name, company: known.company });
       } else {
         skipped.push({ name: p.name, company });
@@ -306,7 +314,8 @@ export function addHistoryRows(people, history, inputs, today) {
     const status = raw.status ? String(raw.status) : (source === 'manual' ? 'confirmed' : 'proposed');
     if (!HISTORY_STATUSES.includes(status)) throw new NetworkError('BAD_INPUT', `row ${i + 1}: status must be ${HISTORY_STATUSES.join(', ')}`);
     const row = { id: nextId++, key: p.key, company, title: cell(raw.title), start, end: current ? '' : cell(raw.end),
-      current, source, source_url: cell(raw.source_url ?? raw.sourceUrl), status, added: today };
+      current, source, source_url: cell(raw.source_url ?? raw.sourceUrl), status, added: today,
+      evidence: cell(raw.evidence).slice(0, MAX_EVIDENCE) };
     rows.push(row);
     added.push(row);
   }

@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   profileKey, parseExport, mergeExport, historyState, lookupCompany, addHistoryRows,
-  parsePeople, serializePeople, parseExperience, PEOPLE_COLUMNS, NetworkError,
+  parsePeople, serializePeople, parseExperience, parseHistory, serializeHistory, PEOPLE_COLUMNS, HISTORY_COLUMNS, NetworkError,
 } from '../network.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -221,6 +221,26 @@ test('a pasted current job fills in the export row instead of duplicating it', (
   assert.equal(siemens.start, '2021');
   assert.equal(siemens.title, 'Director, Platform Engineering', 'what the known row has is never overwritten');
   assert.equal(history.find((h) => h.company.startsWith('Siemens')).start, '', 'the input array is not mutated');
+});
+
+test('a web-search row is found by network key, keeps its source and evidence, and an older history file still loads', () => {
+  const { people, history } = mergeExport([], [], parseExport(CSV), '2026-12-01');
+  const r = addHistoryRows(people, history, [
+    { url: 'li:janedoe', company: 'Globex', start: '2013', end: '2016', source: 'search', source_url: 'https://example.com/bio',
+      evidence: 'Speaker bio:\tformerly at Globex.' + 'x'.repeat(600) },
+  ], '2026-12-04');
+  const [row] = r.added;
+  assert.equal(row.status, 'proposed');
+  assert.equal(row.source_url, 'https://example.com/bio');
+  assert.match(row.evidence, /^Speaker bio: formerly at Globex\.x+$/);
+  assert.equal(row.evidence.length, 400);
+  const back = parseHistory(serializeHistory(r.history));
+  assert.equal(back.at(-1).evidence, row.evidence);
+  const legacy = ['id', 'key', 'company', 'title', 'start', 'end', 'current', 'source', 'source_url', 'status', 'added'].join('\t') + '\n'
+    + ['1', 'li:janedoe', 'Acme', '', '', '', 'yes', 'export', '', 'confirmed', '2026-12-01'].join('\t') + '\n';
+  const [old] = parseHistory(legacy);
+  assert.equal(old.evidence, '');
+  assert.equal(serializeHistory([old]).split('\n')[0], HISTORY_COLUMNS.join('\t'));
 });
 
 test('CLI: contacted sets, validates and clears the date', () => {

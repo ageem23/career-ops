@@ -10,7 +10,7 @@
 /**
  * @typedef {{
  *   id: number, key: string, company: string, title: string, start: string, end: string,
- *   current: string, source: string, source_url: string, status: string, added: string
+ *   current: string, source: string, source_url: string, status: string, added: string, evidence?: string
  * }} EmployerRow
  * @typedef {{
  *   key: string, name: string, linkedin: string, closeness: string, history_complete: string,
@@ -181,7 +181,7 @@ export function triageQueue(people) {
     .sort((a, b) => (b.connected_on || "").localeCompare(a.connected_on || "") || a.name.localeCompare(b.name));
 }
 
-/** "2016–2021", "2021–now", "" @param {EmployerRow} h */
+/** "2016–2021", "2021–now", "" @param {Pick<EmployerRow, "start" | "end" | "current">} h */
 export function employerYears(h) {
   if (!h.start && !h.end) return h.current === "yes" ? "now" : "";
   return `${h.start || "?"}–${h.end || (h.current === "yes" ? "now" : "?")}`;

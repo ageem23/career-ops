@@ -17,6 +17,7 @@ import {
   type NetworkPerson,
 } from "@/lib/network-view.mjs";
 import { errorOf, networkAction, personId } from "@/components/network/network-api";
+import { HistoryPromptActions } from "@/components/network/research-reply";
 
 const INPUT =
   "w-full rounded-md border border-border bg-surface px-2 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-brand/50";
@@ -179,12 +180,16 @@ function EmployerForm({
 /** One connection: closeness, notes and employer history. Writes through /api/network. */
 export function PersonPanel({
   person,
+  claudeUrl,
   onClose,
   onChanged,
+  onPasteReply,
 }: {
   person: NetworkPerson | null;
+  claudeUrl: string;
   onClose: () => void;
   onChanged: () => Promise<void>;
+  onPasteReply: () => void;
 }) {
   // The parent keys this component by person, so all of this starts fresh for each one.
   const [notes, setNotes] = useState(person?.notes ?? "");
@@ -352,6 +357,7 @@ export function PersonPanel({
                         </a>
                       ) : null}
                     </p>
+                    {h.evidence ? <p className="mt-1 text-xs text-muted">{h.evidence}</p> : null}
                   </div>
                   {h.source !== "export" ? (
                     <div className="flex shrink-0 gap-1">
@@ -418,6 +424,19 @@ export function PersonPanel({
           </div>
         )}
         {info ? <p className="mt-2 text-xs text-muted">{info}</p> : null}
+
+        <div className="mt-3 rounded-lg border border-border bg-surface/40 p-3">
+          <p className="text-xs text-muted">
+            Or have Claude look for past employers in public sources. Turn on Research before sending, then paste its reply back with{" "}
+            <button type="button" onClick={onPasteReply} className="text-brand-text hover:underline">
+              Paste Claude’s reply
+            </button>
+            .
+          </p>
+          <div className="mt-2">
+            <HistoryPromptActions people={[person]} claudeUrl={claudeUrl} compact />
+          </div>
+        </div>
 
         {rejected.length ? (
           <div className="mt-3 text-xs">
