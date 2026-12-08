@@ -10,7 +10,7 @@ import { errorOf, networkAction, personId } from "@/components/network/network-a
 type Decision = { index: number; person: NetworkPerson; value: string | null };
 
 /**
- * One unreviewed connection at a time: C close, K know them, S skip,
+ * One unreviewed connection at a time: C close, K know them, O contact, S skip,
  * → or L later, Z undo, Esc done. Each decision is saved as it is made, in
  * order, so closing the dialog midway keeps everything decided so far.
  */
@@ -59,7 +59,7 @@ export function TriageDialog({ queue, onClose }: { queue: NetworkPerson[]; onClo
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      const map: Record<string, string | null> = { c: "close", k: "know", s: "skip", l: null, arrowright: null };
+      const map: Record<string, string | null> = { c: "close", k: "know", o: "contact", s: "skip", l: null, arrowright: null };
       if (k in map) {
         e.preventDefault();
         decideRef.current(map[k]);
@@ -98,12 +98,15 @@ export function TriageDialog({ queue, onClose }: { queue: NetworkPerson[]; onClo
       )}
 
       {person ? (
-        <div className="mt-4 grid grid-cols-4 gap-2">
+        <div className="mt-4 grid grid-cols-5 gap-2">
           <Button onClick={() => decide("close")}>
             Close <kbd className="text-[10px] opacity-70">C</kbd>
           </Button>
           <Button variant="secondary" onClick={() => decide("know")}>
             Know <kbd className="text-[10px] opacity-70">K</kbd>
+          </Button>
+          <Button variant="secondary" onClick={() => decide("contact")} title="A connection you keep, but don't know well enough to ask for a referral">
+            Contact <kbd className="text-[10px] opacity-70">O</kbd>
           </Button>
           <Button variant="secondary" onClick={() => decide("skip")}>
             Skip <kbd className="text-[10px] opacity-70">S</kbd>

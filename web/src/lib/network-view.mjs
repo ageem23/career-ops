@@ -81,6 +81,8 @@ export function sortPeople(people, sort = "name", dir = "asc") {
 export const CLOSENESS_OPTIONS = [
   { value: "close", label: "Close", key: "c" },
   { value: "know", label: "Know them", key: "k" },
+  // A connection you keep but don't know: listed, never skipped, not a referral lead.
+  { value: "contact", label: "Contact", key: "o" },
   { value: "skip", label: "Skip", key: "s" },
   { value: "unreviewed", label: "Unreviewed", key: "" },
 ];
@@ -90,6 +92,7 @@ export const CLOSENESS_FILTERS = [
   { value: "unreviewed", label: "Unreviewed" },
   { value: "close", label: "Close" },
   { value: "know", label: "Know them" },
+  { value: "contact", label: "Contact" },
   { value: "skip", label: "Skip" },
 ];
 

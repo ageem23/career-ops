@@ -115,6 +115,9 @@ test('lookupCompany: close/know only, confirmed rows only, current vs past', () 
   assert.deepEqual(many['Datavant, Inc.'], { current: [{ name: 'Ravi Patel', closeness: 'know' }], past: [{ name: 'Jane Doe', closeness: 'close' }] });
   assert.equal(JSON.stringify(many).includes('linkedin'), false, 'names and closeness only');
   assert.deepEqual(lookupCompanies(people.map((p) => ({ ...p, closeness: 'skip' })), history, ['Globex']), {});
+  const contacts = people.map((p) => ({ ...p, closeness: 'contact' }));
+  assert.deepEqual(lookupCompanies(contacts, history, ['Globex']), {}, 'a plain contact is not a referral lead');
+  assert.equal(lookupCompany(contacts, history, 'Datavant').current.length, 0);
 });
 
 test('a malformed people file is an error, never treated as empty', () => {
@@ -138,6 +141,9 @@ test('CLI round trip in a temporary data root', () => {
     assert.equal(run('import').body.added, 3);
     assert.equal(run('set', '--url', 'https://www.linkedin.com/in/janedoe', '--closeness', 'close').status, 0);
     assert.equal(run('set', '--url', 'https://www.linkedin.com/in/janedoe', '--closeness', 'bestie').status, 2);
+    assert.equal(run('set', '--url', 'https://www.linkedin.com/in/janedoe', '--closeness', 'contact').status, 0, 'contact is a valid level');
+    assert.equal(run('list', '--closeness', 'contact').body.people.length, 1);
+    assert.equal(run('set', '--url', 'https://www.linkedin.com/in/janedoe', '--closeness', 'close').status, 0);
     assert.equal(run('history-add', '--url', 'https://www.linkedin.com/in/janedoe', '--company', 'Globex', '--start', '2013', '--end', '2017').status, 0);
     const look = run('lookup', '--company', 'Globex').body;
     assert.deepEqual(look.past.map((h) => h.name), ['Jane Doe']);

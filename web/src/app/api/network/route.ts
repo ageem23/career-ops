@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 // The Network page's reads and writes (personal extension). Each action maps to
 // one network.mjs command; the script validates values and owns the write.
 
-const CLOSENESS = ["unreviewed", "close", "know", "skip"];
+const CLOSENESS = ["unreviewed", "close", "know", "contact", "skip"];
 const STATUSES = ["proposed", "confirmed", "rejected"];
 const MAX_URLS = 200;
 

@@ -26,7 +26,7 @@
  * Run:
  *   node network.mjs import [--csv <path>] [--json]
  *   node network.mjs list [--closeness close,know] [--history not-started,needs-review,started,complete] [--json]
- *   node network.mjs set --url <url[,url…]> --closeness <unreviewed|close|know|skip> [--json]
+ *   node network.mjs set --url <url[,url…]> --closeness <unreviewed|close|know|contact|skip> [--json]
  *   node network.mjs complete --url <url> [--undo] [--json]
  *   node network.mjs note --url <url> --text "<note>" [--json]
  *   node network.mjs contacted --url <url[,url…]> [--date YYYY-MM-DD | --clear] [--json]   (default date: today)
@@ -53,7 +53,9 @@ import { acquireDirLock, releaseOrWarn } from './lib/dir-lock.mjs';
 import { writeFileAtomic } from './tracker-utils.mjs';
 import { localToday } from './lib/local-today.mjs';
 
-export const CLOSENESS = ['unreviewed', 'close', 'know', 'skip'];
+// contact: a real connection you keep, but not someone you know well enough to
+// ask for a referral, so lookups (warm leads, badges, research ties) leave them out.
+export const CLOSENESS = ['unreviewed', 'close', 'know', 'contact', 'skip'];
 export const HISTORY_STATES = ['not-started', 'needs-review', 'started', 'complete'];
 export const HISTORY_STATUSES = ['proposed', 'confirmed', 'rejected'];
 export const HISTORY_SOURCES = ['export', 'search', 'pasted', 'manual'];

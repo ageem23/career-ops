@@ -16,6 +16,7 @@ const PEOPLE = [
   person({ name: "Ravi", closeness: "close", company: "Datavant" }),
   person({ name: "Kim", closeness: "know", history_state: "needs-review" }),
   person({ name: "Sam", closeness: "skip" }),
+  person({ name: "Lee", closeness: "contact" }),
   person({ name: "Ann", connected_on: "2024-01-01" }),
   person({ name: "Bo", connected_on: "2025-06-01" }),
   person({ name: "Gone", in_export: "" }),
@@ -25,6 +26,7 @@ test("filterPeople: closeness, history and a query that sees past employers but 
   assert.deepEqual(filterPeople(PEOPLE, { closeness: "close" }).map((p) => p.name), ["Jane", "Ravi"]);
   assert.deepEqual(filterPeople(PEOPLE, { closeness: "close", history: "not-started" }).map((p) => p.name), ["Ravi"]);
   assert.equal(filterPeople(PEOPLE, {}).some((p) => p.name === "Sam"), false, "the default view hides skipped people");
+  assert.deepEqual(filterPeople(PEOPLE, {}).filter((p) => p.closeness === "contact").map((p) => p.name), ["Lee"], "contacts stay in the default view");
   assert.deepEqual(filterPeople(PEOPLE, { closeness: "active", query: "globex" }).map((p) => p.name), ["Jane"]);
   assert.deepEqual(filterPeople(PEOPLE, { closeness: "active", query: "initech" }), []);
 });
@@ -33,7 +35,8 @@ test("filterCounts: closeness chips count everyone, history chips count inside t
   const c = filterCounts(PEOPLE, "close");
   assert.equal(c["c:close"], 2);
   assert.equal(c["c:skip"], 1);
-  assert.equal(c["c:active"], 6);
+  assert.equal(c["c:active"], 7, "a contact is not skipped");
+  assert.equal(c["c:contact"], 1);
   assert.equal(c["h:any"], 2);
   assert.equal(c["h:not-started"], 1);
   assert.equal(c["h:needs-review"], 0);
