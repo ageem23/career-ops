@@ -208,3 +208,28 @@ export function profileHref(url) {
     return "";
   }
 }
+
+/**
+ * Shift-click selection: the selection after clicking `target` with Shift
+ * held, given the last box clicked (`anchor`) and the rows in the order shown.
+ * Every row from anchor to target takes the clicked box's new state, so a
+ * shift-click can select a range or clear one. With no anchor in view, only
+ * the clicked row changes.
+ * @param {Set<string>} selected
+ * @param {string[]} keys the shown rows, in display order
+ * @param {string | null} anchor
+ * @param {string} target
+ * @returns {Set<string>}
+ */
+export function selectRange(selected, keys, anchor, target) {
+  const next = new Set(selected);
+  const on = !selected.has(target);
+  const a = anchor == null ? -1 : keys.indexOf(anchor);
+  const b = keys.indexOf(target);
+  const range = a === -1 || b === -1 ? [target] : keys.slice(Math.min(a, b), Math.max(a, b) + 1);
+  for (const k of range) {
+    if (on) next.add(k);
+    else next.delete(k);
+  }
+  return next;
+}

@@ -1,7 +1,7 @@
 // Network page helpers (personal extension): filters, chip counts, triage order.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { employerYears, filterCounts, filterPeople, lastNameKey, profileHref, sortPeople, splitEmployers, triageQueue } from "../../src/lib/network-view.mjs";
+import { employerYears, filterCounts, filterPeople, lastNameKey, profileHref, selectRange, sortPeople, splitEmployers, triageQueue } from "../../src/lib/network-view.mjs";
 
 const row = (over) => ({
   id: 1, key: "", company: "", title: "", start: "", end: "", current: "", source: "manual", source_url: "", status: "confirmed", added: "", ...over,
@@ -90,4 +90,15 @@ test("contact filter and its chip counts", () => {
   assert.equal(c["k:never"], 1);
   assert.equal(c["k:contacted"], 1);
   assert.equal(c["k:any"], 2);
+});
+
+test("selectRange selects or clears every shown row between the anchor and the shift-clicked row", () => {
+  const keys = ["a", "b", "c", "d", "e"];
+  const sorted = (s) => [...s].sort();
+  assert.deepEqual(sorted(selectRange(new Set(["b"]), keys, "b", "d")), ["b", "c", "d"], "downward");
+  assert.deepEqual(sorted(selectRange(new Set(["d"]), keys, "d", "a")), ["a", "b", "c", "d"], "upward");
+  assert.deepEqual(sorted(selectRange(new Set(["a", "b", "c", "d", "x"]), keys, "a", "c")), ["d", "x"], "target already on: range cleared");
+  assert.deepEqual(sorted(selectRange(new Set(["a", "b", "c", "d"]), keys, "b", "c").add("_")), ["_", "a", "d"]);
+  assert.deepEqual(sorted(selectRange(new Set(["e"]), keys, "gone", "b")), ["b", "e"], "anchor not shown: only the clicked row");
+  assert.deepEqual(sorted(selectRange(new Set(), keys, null, "c")), ["c"], "no anchor yet");
 });

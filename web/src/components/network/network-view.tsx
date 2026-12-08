@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ClipboardPaste, ExternalLink, Loader2, RefreshCw, Search, Sparkles, UserX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import {
   historyLabel,
   historyTone,
   profileHref,
+  selectRange,
   sortPeople,
   triageQueue,
   type NetworkPerson,
@@ -131,16 +132,18 @@ export function NetworkView({
     setBusy("");
   }
 
-  function toggle(key: string) {
-    setSelected((s) => {
-      const next = new Set(s);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  // The last box clicked: a Shift-click selects (or clears) every shown row between it and the new one.
+  const anchor = useRef<string | null>(null);
+  const visible = shown.slice(0, limit);
+
+  function toggle(key: string, shift: boolean) {
+    const keys = visible.map((p) => p.key);
+    // Read the anchor now: React runs the updater later, after it has moved.
+    const from = shift ? anchor.current : null;
+    setSelected((s) => selectRange(s, keys, from, key));
+    anchor.current = key;
   }
 
-  const visible = shown.slice(0, limit);
   const allVisibleSelected = visible.length > 0 && visible.every((p) => selected.has(p.key));
 
   return (
@@ -317,7 +320,15 @@ export function NetworkView({
                       onClick={() => setOpenKey(p.key)}
                     >
                       <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
-                        <input type="checkbox" aria-label={`Select ${p.name}`} checked={selected.has(p.key)} onChange={() => toggle(p.key)} />
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${p.name}`}
+                          title="Shift-click to select every row between this and the last one you clicked"
+                          checked={selected.has(p.key)}
+                          onChange={(e) => toggle(p.key, (e.nativeEvent as MouseEvent).shiftKey === true)}
+                          // Shift-click would otherwise also highlight the text between the two rows.
+                          onMouseDown={(e) => e.shiftKey && e.preventDefault()}
+                        />
                       </td>
                       <td className="px-3 py-2">
                         <span className="font-medium text-foreground">{p.name}</span>
