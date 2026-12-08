@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DeepPromptActions, type PromptActionLabels } from "@/components/deep-prompt-actions";
 import { cn } from "@/lib/cn";
 import { employerYears, profileHref, type NetworkPerson } from "@/lib/network-view.mjs";
-import { MAX_RESEARCH_PEOPLE, buildHistoryPrompt, newResearchRows, parseHistoryReply, sameCompany } from "@/lib/network-research.mjs";
+import { MAX_RESEARCH_PEOPLE, buildHistoryPrompt, parseHistoryReply } from "@/lib/network-research.mjs";
 import { errorOf, networkAction, personId } from "@/components/network/network-api";
 
 export const HISTORY_PROMPT_LABELS: PromptActionLabels = {
@@ -49,25 +49,17 @@ export function ResearchReplyDialog({
   people,
   onClose,
   onAdded,
-  initialText = "",
-  company = "",
 }: {
   people: NetworkPerson[];
   onClose: () => void;
   onAdded: (message: string) => Promise<void>;
-  /** A reply already in hand (a filed deep research, a pasted contacto reply). */
-  initialText?: string;
-  /** The application's company: rows that match it are flagged. */
-  company?: string;
 }) {
-  const [text, setText] = useState(initialText);
+  const [text, setText] = useState("");
   const [flipped, setFlipped] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const parsed = useMemo(() => parseHistoryReply(text, people), [text, people]);
-  // Employers already on file (or ruled out) would be skipped anyway; start them unticked.
-  const fresh = useMemo(() => new Set(newResearchRows(parsed.rows)), [parsed]);
-  const included = (i: number) => (parsed.rows[i].include && fresh.has(parsed.rows[i])) !== flipped.has(i);
+  const included = (i: number) => parsed.rows[i].include !== flipped.has(i);
   const chosen = parsed.rows.filter((_, i) => included(i));
 
   const groups = useMemo(() => {
@@ -95,7 +87,7 @@ export function ResearchReplyDialog({
     if (!r.ok) return setError(errorOf(r, "Could not add those employers. Nothing was saved."));
     const n = (k: string) => (Array.isArray(r.body[k]) ? (r.body[k] as unknown[]).length : 0);
     await onAdded(
-      `Added ${n("added")} suggested employer(s) to review${n("merged") ? `, filled in years for ${n("merged")} already listed` : ""}${n("skipped") ? `, ${n("skipped")} already on file or ruled out` : ""}. Confirm them under “Needs review” on the Network page.`,
+      `Added ${n("added")} suggested employer(s) to review${n("merged") ? `, filled in years for ${n("merged")} already listed` : ""}${n("skipped") ? `, ${n("skipped")} already on file or ruled out` : ""}. Filter by “Needs review” to confirm them.`,
     );
   }
 
@@ -167,12 +159,6 @@ export function ResearchReplyDialog({
                           <span className="font-medium text-foreground">{x.company}</span>
                           {x.title ? <span className="text-muted"> · {x.title}</span> : null}
                           {years ? <span className="text-faint"> · {years}</span> : null}
-                          {company && sameCompany(x.company, company) ? (
-                            <Badge tone="good" className="ml-2 align-middle" title={`Matches ${company}, the company you are applying to`}>
-                              this company
-                            </Badge>
-                          ) : null}
-                          {!fresh.has(x) ? <span className="ml-2 text-xs text-faint">already on file</span> : null}
                           {x.confidence ? (
                             <Badge tone={CONFIDENCE_TONE[x.confidence]} className="ml-2 align-middle">
                               {x.confidence}
@@ -228,8 +214,8 @@ export function ResearchReplyDialog({
         <Button variant="ghost" size="sm" onClick={onClose}>
           Cancel
         </Button>
-        {parsed.rows.some((r) => !r.include || !fresh.has(r)) ? (
-          <span className="text-xs text-faint">Low-confidence rows, rows without a source and employers already on file start unticked.</span>
+        {parsed.rows.some((r) => !r.include) ? (
+          <span className="text-xs text-faint">Low-confidence rows and rows without a source start unticked.</span>
         ) : null}
       </div>
     </Modal>

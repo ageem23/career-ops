@@ -44,8 +44,7 @@ import { ClaudeCodeMenu, type ClaudeCodeItem } from "@/components/claude-code-me
 import { askPrompt, coverBuildPrompt, salaryPrompt, sourceEditPrompt } from "@/lib/claude-code-handoff.mjs";
 import type { Task } from "@/lib/tasks.mjs";
 import type { WarmLeads } from "@/lib/network-warm.mjs";
-import type { NetworkPerson } from "@/lib/network-view.mjs";
-import { addNetworkCheck } from "@/lib/network-research.mjs";
+import type { ResearchTies } from "@/lib/network-server";
 import type { CvGateState } from "@/lib/cv-gate-server";
 
 // Progressive disclosure of the report. Current oferta.md writes letter F as
@@ -76,7 +75,7 @@ export function ReportView({
   contactoPrompt = "",
   tasks = [],
   networkLeads = null,
-  contacts = [],
+  networkTies = null,
   today = "",
   claudeCwd = "",
   coverRunLog = null,
@@ -115,8 +114,8 @@ export function ReportView({
   tasks?: Task[];
   /** People you know at this company (personal Network extension, network-server.ts). */
   networkLeads?: WarmLeads | null;
-  /** Close/know-them contacts whose history the Claude prompts also research (network-server.ts contactsForCheck). */
-  contacts?: NetworkPerson[];
+  /** Filed research checked against your network (network-server.ts researchTiesFor). */
+  networkTies?: ResearchTies | null;
   /** Local YYYY-MM-DD, for due-date badges. */
   today?: string;
 }) {
@@ -135,8 +134,7 @@ export function ReportView({
   const spend = reportSpendActions(Boolean(report));
   const company = app ? companyPresentation(app) : null;
   const companyName = company?.label ?? app?.company ?? meta?.title ?? id;
-  // The report's Deep Research Prompt, plus the "where have my contacts worked" task (personal Network extension).
-  const deepPrompt = addNetworkCheck(extractDeepPrompt(report), contacts, app?.company || meta?.title || "");
+  const deepPrompt = extractDeepPrompt(report);
   // Jobs the web workers cannot write for: a tracker note, cv.md / article-digest.md.
   const handoffApp = {
     n: id,
@@ -156,7 +154,7 @@ export function ReportView({
     { label: "Ask about this application", hint: "Open-ended question with the report and tracker row loaded", prompt: askPrompt(handoffApp) },
   ];
   const outreachPanel = app && (contactoPrompt || tasks.length > 0 || networkLeads) && (
-    <OutreachPanel n={id} prompt={contactoPrompt} tasks={tasks} today={today} leads={networkLeads} company={app.company} contacts={contacts} />
+    <OutreachPanel n={id} prompt={contactoPrompt} tasks={tasks} today={today} leads={networkLeads} company={app.company} />
   );
 
   return (
@@ -279,7 +277,7 @@ export function ReportView({
                 research={research?.text ?? null}
                 review={research?.review ?? null}
                 prompt={deepPrompt}
-                contacts={contacts}
+                networkTies={networkTies}
                 // Desktop app by default, like Outreach; deep_research.claude_url in profile.yml overrides it.
                 claudeUrl={deepResearchUrl || CLAUDE_DESKTOP_URL}
               />

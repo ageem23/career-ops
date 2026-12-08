@@ -5,7 +5,7 @@ import { careerOpsRoot, rootScript } from "@/lib/career-ops";
 import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
 import type { NetworkPerson } from "@/lib/network-view.mjs";
 import { hasWarmLeads, type WarmCompanies, type WarmLeads } from "@/lib/network-warm.mjs";
-import { contactsToCheck } from "@/lib/network-research.mjs";
+import { contactsNamedIn, relatedToCheck, type NamedContact, type RelatedCompany } from "@/lib/network-ties.mjs";
 
 // The Network page orchestrates the root network.mjs (personal extension):
 // every read and write goes through that script, which owns the file format,
@@ -78,18 +78,36 @@ export async function warmCompaniesFor(companies: string[]): Promise<WarmCompani
   return found && typeof found === "object" ? (found as WarmCompanies) : {};
 }
 
+export type ResearchTies = {
+  /** Related companies (from the review) where someone you know works or worked. */
+  related: { company: RelatedCompany; leads: WarmLeads }[];
+  /** Close/know-them contacts whose name appears in the research. */
+  named: NamedContact[];
+  /** True when the review listed related companies (older reviews did not). */
+  checkedRelated: boolean;
+};
+
 /**
- * The close/know-them contacts whose employer history rides along on this
- * application's deep research and contacto prompts, and against whom a pasted
- * reply is read. Notes are blanked: they never leave the server for a prompt.
- * Empty when there is no network or it can't be read.
+ * What filed deep research says about your network: who you know at the
+ * companies it ties to this one, and which of your contacts it names. All
+ * local; your contacts are never sent to Claude for this. null when there is
+ * no network or nothing was found.
  */
-export async function contactsForCheck(): Promise<{ people: NetworkPerson[]; omitted: number }> {
-  if (!fs.existsSync(/* turbopackIgnore: true */ path.join(careerOpsRoot(), "data", "network-people.tsv"))) return { people: [], omitted: 0 };
-  const r = await runNetwork(["list", "--closeness=close,know"]);
-  if (!r.ok || !Array.isArray(r.body.people)) return { people: [], omitted: 0 };
-  const picked = contactsToCheck(r.body.people as NetworkPerson[]);
-  return { people: picked.people.map((p) => ({ ...p, notes: "" })), omitted: picked.omitted };
+export async function researchTiesFor(company: string, research: string | null, related: RelatedCompany[] | undefined): Promise<ResearchTies | null> {
+  if (research == null || !fs.existsSync(/* turbopackIgnore: true */ path.join(careerOpsRoot(), "data", "network-people.tsv"))) return null;
+  const toCheck = relatedToCheck(company, related);
+  const out: ResearchTies = { related: [], named: [], checkedRelated: Array.isArray(related) };
+  if (toCheck.length) {
+    const hits = await warmCompaniesFor(toCheck.map((c) => c.name));
+    for (const c of toCheck) {
+      if (!hits[c.name]) continue;
+      const leads = await networkLeadsFor(c.name);
+      if (leads) out.related.push({ company: c, leads });
+    }
+  }
+  const list = await runNetwork(["list", "--closeness=close,know"]);
+  if (list.ok && Array.isArray(list.body.people)) out.named = contactsNamedIn(research, list.body.people as NetworkPerson[]);
+  return out;
 }
 
 /** The export on disk, so the page can say when it was last downloaded. */

@@ -30,6 +30,7 @@ export const PROPOSAL_TYPES = Object.freeze(["score", "status", "note", "report-
 export const REVIEW_STATUSES = Object.freeze(["Evaluated", "Discarded", "SKIP"]);
 const MAX_PROPOSALS = 8;
 const MAX_FLAGS = 12;
+const MAX_RELATED = 20;
 
 /**
  * interview-prep/{company}-{role}-research.md — the naming earlier research
@@ -174,7 +175,7 @@ function oneLine(s, max) {
  * a warning rather than failing the review: the comparison table is still
  * worth keeping.
  * @param {unknown} raw
- * @returns {{ok: true, review: {changesMarkdown: string, bottomLine: string, cvFlags: {claim: string, why: string}[], proposals: any[]}, warnings: string[]} | {ok: false, error: string}}
+ * @returns {{ok: true, review: {changesMarkdown: string, bottomLine: string, cvFlags: {claim: string, why: string}[], proposals: any[], relatedCompanies: {name: string, relation: string}[]}, warnings: string[]} | {ok: false, error: string}}
  */
 export function normalizeReview(raw) {
   const r = /** @type {any} */ (raw);
@@ -212,7 +213,15 @@ export function normalizeReview(raw) {
       warnings.push(`Dropped a proposal of unknown type "${oneLine(p?.type, 40)}".`);
     }
   }
-  return { ok: true, review: { changesMarkdown, bottomLine: oneLine(r.bottomLine, 600), cvFlags, proposals }, warnings };
+  // Companies the research ties to this one (parent, acquisitions, former
+  // names…). The page checks them against the candidate's network locally;
+  // the network itself never goes into this prompt (personal extension).
+  const seen = new Set();
+  const relatedCompanies = (Array.isArray(r.relatedCompanies) ? r.relatedCompanies : [])
+    .map((c) => ({ name: oneLine(c?.name, 100), relation: oneLine(c?.relation, 80) }))
+    .filter((c) => c.name && !seen.has(c.name.toLowerCase()) && seen.add(c.name.toLowerCase()))
+    .slice(0, MAX_RELATED);
+  return { ok: true, review: { changesMarkdown, bottomLine: oneLine(r.bottomLine, 600), cvFlags, proposals, relatedCompanies }, warnings };
 }
 
 /**

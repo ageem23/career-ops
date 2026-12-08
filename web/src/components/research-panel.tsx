@@ -3,8 +3,8 @@ import { DeepPromptActions } from "@/components/deep-prompt-actions";
 import { ReportMarkdown } from "@/components/report-markdown";
 import { ResearchPaste, ResearchProposals, ResearchReviewStatus, type ProposalView } from "@/components/research-controls";
 import type { Proposal, ReviewSidecar } from "@/lib/research-server";
-import { ContactsFromReply } from "@/components/network/contacts-from-reply";
-import type { NetworkPerson } from "@/lib/network-view.mjs";
+import type { ResearchTies } from "@/lib/network-server";
+import { ResearchTiesBlock } from "@/components/network/research-ties";
 
 function proposalView(p: Proposal, currentScore: string): ProposalView {
   const base = { id: p.id, type: p.type, reason: p.reason, state: p.state, error: p.error };
@@ -30,7 +30,7 @@ export function ResearchPanel({
   review,
   prompt = "",
   claudeUrl = "",
-  contacts = [],
+  networkTies = null,
 }: {
   n: string;
   company: string;
@@ -42,8 +42,8 @@ export function ResearchPanel({
   prompt?: string;
   /** Where that button opens the prompt (deep-prompt.mjs claudeResearchLink). */
   claudeUrl?: string;
-  /** Close/know-them contacts the prompt also asked about (personal Network extension). */
-  contacts?: NetworkPerson[];
+  /** Filed research checked against your network (personal extension). */
+  networkTies?: ResearchTies | null;
 }) {
   return (
     <section className="mt-6 rounded-2xl border border-border bg-surface/40 px-5 py-4 print:hidden" aria-labelledby="deep-research-heading">
@@ -64,7 +64,7 @@ export function ResearchPanel({
         <ResearchPaste n={n} company={company} />
       ) : (
         <>
-          <ContactsFromReply text={research} contacts={contacts} company={company} />
+          {networkTies && <ResearchTiesBlock ties={networkTies} company={company} />}
           {review ? (
             <>
               {/* The updates to approve come first: they are what the user acts on.

@@ -41,6 +41,8 @@ export type ReviewSidecar = {
   bottomLine: string;
   cvFlags: { claim: string; why: string }[];
   proposals: Proposal[];
+  /** Companies the research ties to this one (personal Network extension); absent on older reviews. */
+  relatedCompanies?: { name: string; relation: string }[];
 };
 
 export type ResearchContext = {
