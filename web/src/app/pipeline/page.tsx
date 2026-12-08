@@ -6,6 +6,7 @@ import { PipelineView } from "@/components/pipeline-view";
 import { pipelineTab } from "@/lib/pipeline-navigation.mjs";
 import { scorePosting } from "@/lib/core/inbox-rank.mjs";
 import { applyInboxFit, loadFitTargets } from "@/lib/inbox-fit-profile.mjs";
+import { warmCompaniesFor } from "@/lib/network-server";
 
 export const dynamic = "force-dynamic"; // always read fresh local files
 
@@ -42,6 +43,9 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
     const ready = await pdfReadyReportNumbers(new Set(rowReports.map((r) => r.report)));
     for (const r of rowReports) if (ready.has(r.report)) cvRows.push(r.n);
   }
+  // Companies where you know someone (personal Network extension): a mark and a
+  // filter on the tracker tabs, so those applications can go first.
+  const warm = onInbox ? {} : await warmCompaniesFor(applications.map((a) => a.company));
   return (
     <Suspense>
       <PipelineView
@@ -51,6 +55,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
         inboxFitError={fitted?.error ?? null}
         trackerShape={trackerShape}
         cvRows={cvRows}
+        warm={warm}
       />
     </Suspense>
   );

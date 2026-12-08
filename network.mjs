@@ -38,6 +38,8 @@
  *   node network.mjs history-set --id <n> --status <confirmed|rejected|proposed>
  *                                [--company] [--title] [--start] [--end] [--current|--past] [--json]
  *   node network.mjs lookup --company <name> [--include-weak] [--summary|--json]
+ *   node network.mjs companies [--include-weak] [--json]  (JSON array of company names on stdin; lists the
+ *                                                       ones where you know someone, names and closeness only)
  *   node network.mjs --help
  */
 
@@ -265,6 +267,28 @@ export function lookupCompany(people, history, company, { includeWeak = false } 
     // Someone who works there now is listed once, as current.
     past: dedupe(past.filter((p) => !currentKeys.has(p.key)).sort(rank)),
   };
+}
+
+/**
+ * lookupCompany for many companies at once (the web's tracker and follow-up
+ * lists mark rows where you know someone). Only companies with at least one
+ * person come back, each with names and closeness only: no notes, no URLs.
+ * The usable rows are filtered once up front, so a long tracker stays cheap.
+ * @returns {Record<string, { current: {name: string, closeness: string}[], past: {name: string, closeness: string}[] }>}
+ */
+export function lookupCompanies(people, history, companies, { includeWeak = false } = {}) {
+  const usablePeople = people.filter((p) => ['close', 'know'].includes(p.closeness));
+  const keys = new Set(usablePeople.map((p) => p.key));
+  const usableHistory = history.filter((h) => h.status === 'confirmed' && keys.has(h.key));
+  const out = {};
+  if (!usableHistory.length) return out;
+  for (const company of new Set(companies.map((c) => String(c ?? '').trim()).filter(Boolean))) {
+    const r = lookupCompany(usablePeople, usableHistory, company, { includeWeak });
+    if (!r.current.length && !r.past.length) continue;
+    const brief = (h) => ({ name: h.name, closeness: h.closeness });
+    out[company] = { current: r.current.map(brief), past: r.past.map(brief) };
+  }
+  return out;
 }
 
 // --- Edits (pure) ------------------------------------------------------------
@@ -608,6 +632,22 @@ async function main(argv) {
       const result = lookupCompany(people, history, company, { includeWeak: hasFlag(args, '--include-weak') });
       if (json) console.log(JSON.stringify(result, null, 2));
       else printSummary(result);
+      return 0;
+    }
+    case 'companies': {
+      let names;
+      try {
+        names = JSON.parse(readStdin());
+      } catch {
+        throw new NetworkError('BAD_INPUT', 'companies reads a JSON array of company names on stdin');
+      }
+      if (!Array.isArray(names) || names.some((n) => typeof n !== 'string')) {
+        throw new NetworkError('BAD_INPUT', 'companies reads a JSON array of company names on stdin');
+      }
+      const { people, history } = loadNetwork(paths);
+      const companies = lookupCompanies(people, history, names, { includeWeak: hasFlag(args, '--include-weak') });
+      if (json) console.log(JSON.stringify({ companies }));
+      else for (const [c, r] of Object.entries(companies)) console.log(`${c}: ${r.current.length} work there now, ${r.past.length} worked there before`);
       return 0;
     }
     default:

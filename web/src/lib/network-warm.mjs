@@ -91,3 +91,23 @@ export function addWarmLeads(prompt, leads, company) {
   if (at === -1) return `${prompt}\n\n---\n\n${section}`;
   return [...lines.slice(0, at), section, "", ...lines.slice(at)].join("\n");
 }
+
+/**
+ * @typedef {{ name: string, closeness: string }} WarmName
+ * @typedef {{ current: WarmName[], past: WarmName[] }} WarmSummary one company, from `network.mjs companies`
+ * @typedef {Record<string, WarmSummary>} WarmCompanies keyed by the company name exactly as the list sent it
+ */
+
+/** "Works there: Kim Ng (close). Worked there: Jane Doe." @param {WarmSummary} s */
+export function warmTitle(s) {
+  const names = (list) => list.map((p) => (p.closeness === "close" ? `${p.name} (close)` : p.name)).join(", ");
+  return [s.current.length ? `Works there: ${names(s.current)}.` : "", s.past.length ? `Worked there: ${names(s.past)}.` : ""]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** The badge's short label: "2 there now", "1 there before", "1 now · 2 before". @param {WarmSummary} s */
+export function warmLabel(s) {
+  if (s.current.length && s.past.length) return `${s.current.length} now · ${s.past.length} before`;
+  return s.current.length ? `${s.current.length} there now` : `${s.past.length} there before`;
+}

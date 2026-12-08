@@ -1,5 +1,5 @@
 import { readJsonObject } from "@/lib/json-body";
-import { readNetwork, runNetwork } from "@/lib/network-server";
+import { readNetwork, runNetwork, warmCompaniesFor } from "@/lib/network-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,6 +27,13 @@ export async function POST(req: Request) {
   const body = await readJsonObject<Record<string, unknown>>(req);
   if (!body) return bad("bad json");
   const action = str(body.action, 40);
+
+  // Read-only: which of these companies you know someone at (Follow-ups list).
+  if (action === "warm-companies") {
+    const companies = Array.isArray(body.companies) ? body.companies.map((c) => str(c)).filter((c): c is string => !!c) : null;
+    if (!companies || companies.length > 5000) return bad("companies must list up to 5000 names");
+    return Response.json({ companies: await warmCompaniesFor(companies) });
+  }
 
   let args: string[];
   let stdin: string | undefined;

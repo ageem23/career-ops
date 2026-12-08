@@ -1,7 +1,7 @@
 // Network page (personal extension): people you know at a company, in the contacto prompt.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addWarmLeads, hasWarmLeads, hitYears, warmLeadsSection } from "../../src/lib/network-warm.mjs";
+import { addWarmLeads, hasWarmLeads, hitYears, warmLabel, warmLeadsSection, warmTitle } from "../../src/lib/network-warm.mjs";
 
 const hit = (over) => ({
   key: "", name: "", linkedin: "", closeness: "close", notes: "", last_contacted: "", company: "Globex", title: "",
@@ -46,4 +46,12 @@ test("hitYears", () => {
   assert.equal(hitYears({ start: "2016", end: "" }, true), "2016–now");
   assert.equal(hitYears({ start: "", end: "2019" }, false), "?–2019");
   assert.equal(hitYears({ start: "", end: "" }, true), "");
+});
+
+test("warmTitle and warmLabel", () => {
+  const s = { current: [{ name: "Kim Ng", closeness: "close" }], past: [{ name: "Jane Doe", closeness: "know" }, { name: "Ravi", closeness: "know" }] };
+  assert.equal(warmTitle(s), "Works there: Kim Ng (close). Worked there: Jane Doe, Ravi.");
+  assert.equal(warmLabel(s), "1 now · 2 before");
+  assert.equal(warmLabel({ current: [], past: s.past }), "2 there before");
+  assert.equal(warmTitle({ current: s.current, past: [] }), "Works there: Kim Ng (close).");
 });

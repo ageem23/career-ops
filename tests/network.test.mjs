@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  profileKey, parseExport, mergeExport, historyState, lookupCompany, addHistoryRows,
+  profileKey, parseExport, mergeExport, historyState, lookupCompany, lookupCompanies, addHistoryRows,
   parsePeople, serializePeople, parseExperience, parseHistory, serializeHistory, PEOPLE_COLUMNS, HISTORY_COLUMNS, NetworkError,
 } from '../network.mjs';
 
@@ -109,6 +109,12 @@ test('lookupCompany: close/know only, confirmed rows only, current vs past', () 
   assert.equal(lookupCompany(people, history, 'Globex').past.length, 0);
   history = history.map((h) => (h.company === 'Globex' ? { ...h, status: 'confirmed' } : h));
   assert.equal(lookupCompany(people, history, 'Globex').past.length, 1);
+
+  const many = lookupCompanies(people, history, ['Datavant, Inc.', 'Globex', 'Hooli', '', 'Globex']);
+  assert.deepEqual(Object.keys(many), ['Datavant, Inc.', 'Globex'], 'only companies where you know someone, each once');
+  assert.deepEqual(many['Datavant, Inc.'], { current: [{ name: 'Ravi Patel', closeness: 'know' }], past: [{ name: 'Jane Doe', closeness: 'close' }] });
+  assert.equal(JSON.stringify(many).includes('linkedin'), false, 'names and closeness only');
+  assert.deepEqual(lookupCompanies(people.map((p) => ({ ...p, closeness: 'skip' })), history, ['Globex']), {});
 });
 
 test('a malformed people file is an error, never treated as empty', () => {
@@ -135,6 +141,14 @@ test('CLI round trip in a temporary data root', () => {
     assert.equal(run('history-add', '--url', 'https://www.linkedin.com/in/janedoe', '--company', 'Globex', '--start', '2013', '--end', '2017').status, 0);
     const look = run('lookup', '--company', 'Globex').body;
     assert.deepEqual(look.past.map((h) => h.name), ['Jane Doe']);
+    const many = spawnSync(process.execPath, [join(ROOT, 'network.mjs'), 'companies', '--json'], {
+      cwd: ROOT, encoding: 'utf8', env: { ...process.env, CAREER_OPS_ROOT: root }, input: JSON.stringify(['Globex Corp', 'Hooli']),
+    });
+    assert.deepEqual(JSON.parse(many.stdout).companies, { 'Globex Corp': { current: [], past: [{ name: 'Jane Doe', closeness: 'close' }] } });
+    const badMany = spawnSync(process.execPath, [join(ROOT, 'network.mjs'), 'companies', '--json'], {
+      cwd: ROOT, encoding: 'utf8', env: { ...process.env, CAREER_OPS_ROOT: root }, input: '{"not":"a list"}',
+    });
+    assert.equal(badMany.status, 2);
     const list = run('list', '--closeness', 'close').body.people;
     assert.equal(list.length, 1);
     assert.equal(list[0].history_state, 'started');

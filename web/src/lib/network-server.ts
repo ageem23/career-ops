@@ -4,7 +4,7 @@ import path from "node:path";
 import { careerOpsRoot, rootScript } from "@/lib/career-ops";
 import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
 import type { NetworkPerson } from "@/lib/network-view.mjs";
-import { hasWarmLeads, type WarmLeads } from "@/lib/network-warm.mjs";
+import { hasWarmLeads, type WarmCompanies, type WarmLeads } from "@/lib/network-warm.mjs";
 
 // The Network page orchestrates the root network.mjs (personal extension):
 // every read and write goes through that script, which owns the file format,
@@ -62,6 +62,19 @@ export async function networkLeadsFor(company: string): Promise<WarmLeads | null
   if (!r.ok) return null;
   const leads = r.body as unknown as WarmLeads;
   return Array.isArray(leads.current) && Array.isArray(leads.past) && hasWarmLeads(leads) ? leads : null;
+}
+
+/**
+ * Which of these companies you know someone at, for marking tracker and
+ * follow-up rows. {} when there is no network yet or it can't be read, so the
+ * lists simply show no marks.
+ */
+export async function warmCompaniesFor(companies: string[]): Promise<WarmCompanies> {
+  const names = [...new Set(companies.map((c) => c.trim()).filter(Boolean))];
+  if (!names.length || !fs.existsSync(/* turbopackIgnore: true */ path.join(careerOpsRoot(), "data", "network-people.tsv"))) return {};
+  const r = await runNetwork(["companies"], JSON.stringify(names));
+  const found = r.ok ? r.body.companies : null;
+  return found && typeof found === "object" ? (found as WarmCompanies) : {};
 }
 
 /** The export on disk, so the page can say when it was last downloaded. */

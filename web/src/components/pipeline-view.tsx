@@ -13,6 +13,8 @@ import { applicationKey, applySavedStatus, saveStatuses } from "@/lib/pipeline-s
 import { InboxTriage } from "@/components/inbox/inbox-triage";
 import { cn } from "@/lib/cn";
 import { companyPresentation, companySearchText } from "@/lib/company-presentation.mjs";
+import { WarmBadge, WarmFilterToggle } from "@/components/network/warm-badge";
+import type { WarmCompanies, WarmSummary } from "@/lib/network-warm.mjs";
 import { PipelineTableRowsSkeleton } from "@/components/page-loading-skeletons";
 import { startRouteProgress } from "@/components/route-progress";
 import { sortRows } from "@/lib/core/pipeline-sort.mjs";
@@ -49,6 +51,7 @@ export function PipelineView({
   inboxFitError = null,
   trackerShape = "rows",
   cvRows = [],
+  warm = {},
 }: {
   applications: Application[];
   inbox: InboxJob[] | null;
@@ -57,6 +60,8 @@ export function PipelineView({
   trackerShape?: "missing" | "empty" | "malformed" | "rows";
   /** Tracker row numbers that have a tailored CV PDF on disk. */
   cvRows?: string[];
+  /** Companies where you know someone (personal Network extension, network-server.ts). */
+  warm?: WarmCompanies;
 }) {
   const hasCv = useMemo(() => new Set(cvRows), [cvRows]);
   const params = useSearchParams();
@@ -103,6 +108,8 @@ export function PipelineView({
   const sortKey: SortKey = (SORT_KEYS as readonly string[]).includes(pSort) ? (pSort as SortKey) : "score";
   const sortDir: 1 | -1 = params.get("dir") === "1" ? 1 : -1;
   const sort = { key: sortKey, dir: sortDir };
+  const hasWarm = Object.keys(warm).length > 0;
+  const warmOnly = hasWarm && params.get("warm") === "1";
 
   // Search filters locally. The URL catches up once typing pauses, so a
   // reload or the browser Back button still has it. Tab changes include the
@@ -330,6 +337,8 @@ export function PipelineView({
     },
     [minFilter, query],
   );
+  // The connection filter (personal Network extension) runs as its own step.
+  const matchesWarm = useCallback((r: Application) => !warmOnly || Boolean(warm[r.company]), [warmOnly, warm]);
 
   const tabRows = useMemo(() => {
     if (tab === "INBOX") return [];
@@ -342,22 +351,23 @@ export function PipelineView({
       // scoreNum is the real score parser (it handles the tracker's "4.2/5"
       // cells); sortRows takes it rather than keeping a second copy (#4333).
       sortRows(
-        tabRows.filter(matchesFilters),
+        tabRows.filter(matchesFilters).filter(matchesWarm),
         { key: sortKey, dir: sortDir },
         scoreNum,
         (row) => companyPresentation(row).label,
       ) as Application[],
-    [tabRows, matchesFilters, sortKey, sortDir],
+    [tabRows, matchesFilters, matchesWarm, sortKey, sortDir],
   );
 
-  const filtering = query !== "" || minFilter != null;
+  const filtering = query !== "" || minFilter != null || warmOnly;
+  const warmCount = useMemo(() => (hasWarm ? tabRows.filter((r) => warm[r.company]).length : 0), [hasWarm, tabRows, warm]);
   const tabLabel = tab === "ALL" ? null : tab.charAt(0) + tab.slice(1).toLowerCase();
   // The empty state needs the All-tab match count. Memoize it with the same
   // inputs as the table filter so a keystroke, while the deferred query is
   // unchanged, does not scan the tracker again.
   const matchesInAll = useMemo(
-    () => visibleApplications.filter(matchesFilters).length,
-    [visibleApplications, matchesFilters],
+    () => visibleApplications.filter(matchesFilters).filter(matchesWarm).length,
+    [visibleApplications, matchesFilters, matchesWarm],
   );
   const emptyState =
     filtered.length > 0
@@ -382,7 +392,7 @@ export function PipelineView({
     });
   const filterStatus = isPending || !filtering ? "" : empty ? empty.heading : `${filtered.length} of ${tabRows.length} shown`;
 
-  const filterKey = `${visibleTab}|${deferredQ}|${sort.key}|${sort.dir}|${minFilter ?? ""}|${filtered.length}`;
+  const filterKey = `${visibleTab}|${deferredQ}|${sort.key}|${sort.dir}|${minFilter ?? ""}|${warmOnly ? "w" : ""}|${filtered.length}`;
   const [windowState, setWindowState] = useState<{ key: string; span: { start: number; end: number } } | null>(null);
   // Until the next measurement after a filter change, keep the last measured
   // rows (fitted to the new count) so a row on screen keeps its editor state.
@@ -745,6 +755,9 @@ export function PipelineView({
             ))}
           </select>
         </label>}
+        {visibleTab !== "INBOX" && hasWarm && (
+          <WarmFilterToggle on={warmOnly} count={warmCount} onChange={(on) => setParams({ warm: on ? "1" : null })} />
+        )}
         {views.map((view) => {
           const active = view.tab === tab && view.q === q && view.min === minFilter && view.sort === sort.key && view.dir === sort.dir;
           return (
@@ -819,9 +832,35 @@ export function PipelineView({
 
       <p role="status" className="sr-only">{announcement}</p>
 
+      {visibleTab !== "INBOX" && warmOnly && minFilter == null && (
+        <div className="mt-3 flex items-center gap-2">
+          <span className="text-xs text-faint">Filtered:</span>
+          <button
+            type="button"
+            onClick={() => setParams({ warm: null })}
+            className="inline-flex items-center gap-1.5 rounded-full border border-brand/40 bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand-text transition-colors hover:bg-brand/15"
+            title="Clear connection filter"
+          >
+            has a connection
+            <X className="size-3" />
+          </button>
+        </div>
+      )}
+
       {visibleTab !== "INBOX" && minFilter != null && (
         <div className="mt-3 flex items-center gap-2">
           <span className="text-xs text-faint">Filtered:</span>
+          {warmOnly && (
+            <button
+              type="button"
+              onClick={() => setParams({ warm: null })}
+              className="inline-flex items-center gap-1.5 rounded-full border border-brand/40 bg-brand-soft px-2.5 py-1 text-xs font-medium text-brand-text transition-colors hover:bg-brand/15"
+              title="Clear connection filter"
+            >
+              has a connection
+              <X className="size-3" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setParams({ min: null })}
@@ -1002,6 +1041,7 @@ export function PipelineView({
                     selected={selected.has(key)}
                     isCursor={cursor === index}
                     hasCv={hasCv.has(r.n)}
+                    warm={warm[r.company]}
                     detailQuery={detailQuery}
                     heldSave={heldSaves.get(key)}
                     onToggle={toggleRow}
@@ -1024,6 +1064,13 @@ export function PipelineView({
               </tbody>
             )}
           </table>
+        </div>
+      ) : warmOnly && tabRows.length > 0 && !query && minFilter == null ? (
+        <div className="mt-4 rounded-2xl border border-dashed border-border bg-surface/30 px-6 py-12 text-center">
+          <h2 className="font-display text-lg">No applications here at a company where you know someone</h2>
+          <button type="button" onClick={() => setParams({ warm: null })} className="mt-3 text-sm font-medium text-brand-text hover:underline">
+            Show all {tabRows.length}
+          </button>
         </div>
       ) : trackerEmptyMessage({ shape: trackerShape, query, min: minFilter, tab }).kind === "filtered" ? (
         <div className="mt-4 rounded-2xl border border-dashed border-border bg-surface/30 px-6 py-12 text-center">
@@ -1061,6 +1108,7 @@ const TrackerRow = memo(function TrackerRow({
   selected,
   isCursor,
   hasCv,
+  warm,
   detailQuery,
   heldSave,
   onToggle,
@@ -1074,6 +1122,7 @@ const TrackerRow = memo(function TrackerRow({
   selected: boolean;
   isCursor: boolean;
   hasCv: boolean;
+  warm?: WarmSummary;
   detailQuery: string;
   heldSave?: { phase: "pending"; status: string } | { phase: "failed"; error: string };
   onToggle: (key: string, shift: boolean) => void;
@@ -1114,6 +1163,7 @@ const TrackerRow = memo(function TrackerRow({
         <Link href={detailHref} onPointerDown={arm} onClick={open} className="flex items-center gap-2.5 min-w-0 transition-colors group-hover:text-brand-text min-[1440px]:w-full">
           <CompanyLogo name={company.logoName} size={20} />
           <span className="block max-w-64 truncate min-[1440px]:min-w-0 min-[1440px]:flex-1 min-[1440px]:max-w-none" title={company.label}>{company.label}</span>
+          {warm && <WarmBadge summary={warm} compact />}
         </Link>
       </td>
       <td className="min-w-0 px-4 py-3 text-muted min-[1440px]:overflow-hidden">

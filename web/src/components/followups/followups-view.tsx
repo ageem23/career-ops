@@ -29,6 +29,9 @@ import { startRouteProgress } from "@/components/route-progress";
 import { selectUpcomingFollowups } from "@/lib/core/followup-view.mjs";
 import { followupsSummarySlot } from "@/lib/followups-summary-slot.mjs";
 import { FOLLOWUPS_NETWORK_ERROR, followupsAfterRefreshFailure } from "@/lib/followups-refresh.mjs";
+import { WarmBadge, WarmFilterToggle } from "@/components/network/warm-badge";
+import { networkAction } from "@/components/network/network-api";
+import type { WarmCompanies, WarmSummary } from "@/lib/network-warm.mjs";
 
 // The /followups tracker: WHO needs a nudge today, HOW urgent, WHEN the next
 // touch is due, and the permanent history of every follow-up sent. The verdict
@@ -149,13 +152,33 @@ export function FollowupsView() {
   }, [data]);
   const meta = data?.available ? data.metadata : null;
 
-  const filtering = tab !== "ALL" || q.trim().length > 0;
+  // Companies where you know someone (personal Network extension). Read once
+  // per distinct company list; a failure just leaves the rows unmarked.
+  const [warm, setWarm] = useState<WarmCompanies>({});
+  const companyList = useMemo(() => JSON.stringify([...new Set(entries.map((e) => e.company))].sort()), [entries]);
+  useEffect(() => {
+    const companies = JSON.parse(companyList) as string[];
+    if (!companies.length) return;
+    let live = true;
+    networkAction({ action: "warm-companies", companies }).then((r) => {
+      if (live && r.ok && r.body.companies && typeof r.body.companies === "object") setWarm(r.body.companies as WarmCompanies);
+    });
+    return () => {
+      live = false;
+    };
+  }, [companyList]);
+  const hasWarm = Object.keys(warm).length > 0;
+  const warmOnly = hasWarm && params.get("warm") === "1";
+  const warmCount = useMemo(() => entries.filter((e) => warm[e.company]).length, [entries, warm]);
+
+  const filtering = tab !== "ALL" || q.trim().length > 0 || warmOnly;
   // A failed refresh with no list yet is not an empty cadence. A retained list
   // still shows "No matches" when the filter hides every row.
   const refreshWithoutAList = Boolean(data?.refreshFailed && !meta && entries.length === 0);
   const filtered = useMemo(() => {
     let rows = entries;
     if (tab !== "ALL") rows = rows.filter((e) => e.urgency.toUpperCase() === tab);
+    if (warmOnly) rows = rows.filter((e) => warm[e.company]);
     if (q.trim()) {
       const needle = q.toLowerCase();
       rows = rows.filter((e) => `${e.company} ${e.role}`.toLowerCase().includes(needle));
@@ -170,7 +193,7 @@ export function FollowupsView() {
       if (typeof av === "string" && typeof bv === "string") return av.localeCompare(bv) * dir;
       return ((av as number) - (bv as number)) * dir;
     });
-  }, [entries, tab, q, sortKey, dir]);
+  }, [entries, tab, q, sortKey, dir, warmOnly, warm]);
 
   const removeLogged = async (num: number) => {
     setActionError(null);
@@ -265,6 +288,11 @@ export function FollowupsView() {
             </button>
           );
         })}
+        {hasWarm && (
+          <span className="mb-1.5 ml-auto">
+            <WarmFilterToggle on={warmOnly} count={warmCount} onChange={(on) => setParams({ warm: on ? "1" : null })} />
+          </span>
+        )}
       </div>
 
       {actionError && <p className="mt-3 text-xs text-red-500">{actionError}</p>}
@@ -276,7 +304,10 @@ export function FollowupsView() {
         <EmptyPanel title="Cadence unavailable" body="The cadence engine (followup-cadence.mjs) returned nothing — check that the core scripts are present." />
       ) : refreshWithoutAList ? null : data && !isPending && filtered.length === 0 ? (
         filtering ? (
-          <EmptyPanel title="No matches" body="Try a different urgency filter or clear the search." />
+          <EmptyPanel
+            title="No matches"
+            body={warmOnly ? "Try a different urgency filter, clear the search, or turn off “Has a connection”." : "Try a different urgency filter or clear the search."}
+          />
         ) : (
           <EmptyPanel title="Nothing to chase" body="No active applications need a follow-up. Apply to roles (or update statuses) and the cadence starts tracking them." />
         )
@@ -315,6 +346,7 @@ export function FollowupsView() {
                 <FollowupRow
                   key={e.num}
                   entry={e}
+                  warm={warm[e.company]}
                   expanded={expanded.has(e.num)}
                   onToggle={() => toggleExpand(e.num)}
                   onLog={() => setDialogFor(e)}
@@ -388,6 +420,7 @@ function NarrativeCard({ meta, entries }: { meta: CadenceMetadata; entries: Cade
 
 function FollowupRow({
   entry: e,
+  warm,
   expanded,
   onToggle,
   onLog,
@@ -396,6 +429,7 @@ function FollowupRow({
   onRemove,
 }: {
   entry: CadenceEntry;
+  warm?: WarmSummary;
   expanded: boolean;
   onToggle: () => void;
   onLog: () => void;
@@ -424,11 +458,13 @@ function FollowupRow({
             <Link href={`/pipeline/${e.num}`} className="flex items-center gap-2.5 transition-colors group-hover:text-brand-text">
               <CompanyLogo name={e.company} size={20} />
               {e.company}
+              {warm && <WarmBadge summary={warm} compact />}
             </Link>
           ) : (
             <span className="flex items-center gap-2.5">
               <CompanyLogo name={e.company} size={20} />
               {e.company}
+              {warm && <WarmBadge summary={warm} compact />}
             </span>
           )}
         </td>
