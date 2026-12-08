@@ -8,7 +8,7 @@ import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  profileKey, parseExport, mergeExport, historyState, lookupCompany, lookupCompanies, addHistoryRows,
+  profileKey, parseExport, mergeExport, historyState, lookupCompany, lookupCompanies, isConnection, addHistoryRows,
   parsePeople, serializePeople, parseExperience, parseHistory, serializeHistory, PEOPLE_COLUMNS, HISTORY_COLUMNS, NetworkError,
 } from '../network.mjs';
 
@@ -93,7 +93,7 @@ test('addHistoryRows: manual rows are confirmed, search rows proposed, known row
   assert.throws(() => addHistoryRows(people, history, [{ url: 'https://linkedin.com/in/janedoe', company: 'X', source: 'export' }], 'd'), /source/);
 });
 
-test('lookupCompany: close/know only, confirmed rows only, current vs past', () => {
+test('lookupCompany: everyone but skip, closest first, confirmed rows only, current vs past', () => {
   const base = mergeExport([], [], parseExport(CSV), '2026-12-01');
   const people = base.people.map((p) => ({ ...p, closeness: p.name === 'Jane Doe' ? 'close' : p.name === 'Ravi Patel' ? 'know' : 'skip' }));
   let { history } = addHistoryRows(people, base.history, [
@@ -115,9 +115,13 @@ test('lookupCompany: close/know only, confirmed rows only, current vs past', () 
   assert.deepEqual(many['Datavant, Inc.'], { current: [{ name: 'Ravi Patel', closeness: 'know' }], past: [{ name: 'Jane Doe', closeness: 'close' }] });
   assert.equal(JSON.stringify(many).includes('linkedin'), false, 'names and closeness only');
   assert.deepEqual(lookupCompanies(people.map((p) => ({ ...p, closeness: 'skip' })), history, ['Globex']), {});
-  const contacts = people.map((p) => ({ ...p, closeness: 'contact' }));
-  assert.deepEqual(lookupCompanies(contacts, history, ['Globex']), {}, 'a plain contact is not a referral lead');
-  assert.equal(lookupCompany(contacts, history, 'Datavant').current.length, 0);
+  // Contacts and unreviewed people count as connections too, after close and know-them.
+  const tiers = people.map((p) => ({ ...p, closeness: p.name === 'Sam Lee' ? 'contact' : p.name === 'Ravi Patel' ? 'unreviewed' : p.closeness }));
+  history = [...history, { ...history.find((h) => h.key === 'li:ravipatel' && h.company === 'Globex'), id: 99, key: 'li:samlee', company: 'Datavant', current: 'yes', status: 'confirmed' }];
+  const d2 = lookupCompany(tiers, history, 'Datavant');
+  assert.deepEqual(d2.current.map((h) => [h.name, h.closeness]), [['Sam Lee', 'contact'], ['Ravi Patel', 'unreviewed']], 'contact before unreviewed');
+  assert.deepEqual(lookupCompanies(tiers, history, ['Datavant'])['Datavant'].current.map((h) => h.closeness), ['contact', 'unreviewed']);
+  assert.ok(isConnection({ closeness: '' }) && isConnection({ closeness: 'contact' }) && !isConnection({ closeness: 'skip' }));
 });
 
 test('a malformed people file is an error, never treated as empty', () => {

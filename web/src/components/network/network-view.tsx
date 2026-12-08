@@ -154,8 +154,8 @@ export function NetworkView({
           <p className="mt-1 text-sm text-muted">
             Who you know, and where they have worked, so a job at one of those companies can start with a referral.
             Stored in <span className="font-mono">data/network-people.tsv</span> and{" "}
-            <span className="font-mono">data/network-history.tsv</span>; <span className="font-mono">contacto</span> reads close and
-            know-them people with confirmed employers.
+            <span className="font-mono">data/network-history.tsv</span>; <span className="font-mono">contacto</span> and the application
+            pages use everyone you haven&apos;t skipped, closest first, with confirmed employers.
           </p>
         </div>
         <div className="flex items-center gap-3 text-xs text-muted">

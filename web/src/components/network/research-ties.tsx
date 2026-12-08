@@ -1,5 +1,5 @@
 import { ExternalLink, Handshake } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { ClosenessBadge } from "@/components/network/warm-badge";
 import { profileHref } from "@/lib/network-view.mjs";
 import { hitYears, type WarmHit } from "@/lib/network-warm.mjs";
 import type { ResearchTies } from "@/lib/network-server";
@@ -15,9 +15,7 @@ function Person({ name, linkedin, closeness, detail }: { name: string; linkedin:
       ) : (
         <span className="font-medium text-foreground">{name}</span>
       )}
-      <Badge tone={closeness === "close" ? "good" : "info"} className="ml-2 align-middle">
-        {closeness === "close" ? "close" : "know them"}
-      </Badge>
+      <ClosenessBadge closeness={closeness} className="ml-2 align-middle" />
       {detail ? <span className="ml-2 text-xs text-muted">{detail}</span> : null}
     </li>
   );
@@ -71,8 +69,8 @@ export function ResearchTiesBlock({ ties, company }: { ties: ResearchTies; compa
       {!found && (
         <p className="mt-1 text-xs text-muted">
           {ties.checkedRelated
-            ? `None of your close or know-them contacts work at the companies this research ties to ${company}, and none are named in it.`
-            : "None of your close or know-them contacts are named in this research."}
+            ? `None of your connections work at the companies this research ties to ${company}, and none are named in it.`
+            : "None of your connections are named in this research."}
         </p>
       )}
       <p className="mt-2 text-xs text-faint">

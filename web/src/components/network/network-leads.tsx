@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, ExternalLink, Loader2, UserRoundCheck } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { ClosenessBadge } from "@/components/network/warm-badge";
 import { Button } from "@/components/ui/button";
 import { profileHref } from "@/lib/network-view.mjs";
 import { hitYears, type WarmHit, type WarmLeads } from "@/lib/network-warm.mjs";
@@ -37,9 +37,7 @@ function LeadRow({ hit, current, today }: { hit: WarmHit; current: boolean; toda
         ) : (
           <span className="font-medium text-foreground">{hit.name}</span>
         )}
-        <Badge tone={hit.closeness === "close" ? "good" : "info"} className="ml-2 align-middle">
-          {hit.closeness === "close" ? "close" : "know them"}
-        </Badge>
+        <ClosenessBadge closeness={hit.closeness} className="ml-2 align-middle" />
         {role ? <span className="mt-0.5 block text-xs text-muted">{role}{hit.match !== "exact" ? ` · listed as “${hit.company}”` : ""}</span> : null}
         {hit.notes ? <span className="mt-0.5 block text-xs text-muted">Your note: {hit.notes}</span> : null}
         <span className="mt-0.5 block text-xs text-faint">{hit.last_contacted ? `Last contacted ${hit.last_contacted}` : "Never contacted"}</span>
@@ -62,12 +60,12 @@ function LeadRow({ hit, current, today }: { hit: WarmHit; current: boolean; toda
 /**
  * People you know at this company (personal Network extension): who works
  * there now (ask for a referral) and who worked there before (ask for an
- * intro). Only close/know-them people with confirmed employers are listed.
+ * intro). Everyone you haven't skipped, closest first, with confirmed employers.
  */
 export function NetworkLeads({ leads, company, today, inPrompt }: { leads: WarmLeads; company: string; today: string; inPrompt: boolean }) {
   return (
     <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-3">
-      <h3 className="text-sm font-medium text-foreground">People you know at {company}</h3>
+      <h3 className="text-sm font-medium text-foreground">Your connections at {company}</h3>
       <p className="mt-0.5 text-xs text-muted">
         {inPrompt
           ? "The contacto prompt below names them, so Claude drafts these asks before any cold message."

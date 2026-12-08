@@ -18,8 +18,8 @@
  *
  * SCOPE: operational only, like linkedin-join.mjs. Who you know changes who you
  * contact and how; it is never an evaluation input and never a content source
- * for a CV, cover letter or form answer. `lookup` reads only people you marked
- * close or know-them, and only employer rows you confirmed (the export's own
+ * for a CV, cover letter or form answer. `lookup` reads everyone you have not
+ * marked skip (closest first), and only employer rows you confirmed (the export's own
  * current employer counts as confirmed): an unreviewed search proposal never
  * reaches an outreach draft.
  *
@@ -53,9 +53,18 @@ import { acquireDirLock, releaseOrWarn } from './lib/dir-lock.mjs';
 import { writeFileAtomic } from './tracker-utils.mjs';
 import { localToday } from './lib/local-today.mjs';
 
-// contact: a real connection you keep, but not someone you know well enough to
-// ask for a referral, so lookups (warm leads, badges, research ties) leave them out.
+// close: you follow up with them personally. know: you have met and talked,
+// but no personal follow-up in the first round. contact: only a LinkedIn
+// connection. skip: you don't want to talk to them. Every level but skip counts
+// as a connection at a company (unreviewed too, listed last).
 export const CLOSENESS = ['unreviewed', 'close', 'know', 'contact', 'skip'];
+const RANK = { close: 0, know: 1, contact: 2, unreviewed: 3 };
+/** Counts as a connection at a company: anyone you haven't skipped. */
+export const isConnection = (p) => (p.closeness || 'unreviewed') !== 'skip';
+/** How a level reads in lists and prompts. */
+export function closenessText(c) {
+  return { close: 'close', know: 'know them', contact: 'LinkedIn contact', unreviewed: 'not sorted yet' }[c || 'unreviewed'] ?? c;
+}
 export const HISTORY_STATES = ['not-started', 'needs-review', 'started', 'complete'];
 export const HISTORY_STATUSES = ['proposed', 'confirmed', 'rejected'];
 export const HISTORY_SOURCES = ['export', 'search', 'pasted', 'manual'];
@@ -239,8 +248,8 @@ export function listPeople(people, history, { closeness = [], states = [] } = {}
 }
 
 /**
- * Who could open a door at `company`: close/know-them people with a CONFIRMED
- * employer row matching it, split into works-there-now (direct referral) and
+ * Who could open a door at `company`: anyone you haven't skipped with a
+ * CONFIRMED employer row matching it, closest first, split into works-there-now (direct referral) and
  * worked-there-before (intro to former colleagues).
  */
 export function lookupCompany(people, history, company, { includeWeak = false } = {}) {
@@ -252,15 +261,15 @@ export function lookupCompany(people, history, company, { includeWeak = false } 
   for (const h of history) {
     if (h.status !== 'confirmed') continue;
     const p = byKey.get(h.key);
-    if (!p || !['close', 'know'].includes(p.closeness)) continue;
+    if (!p || !isConnection(p)) continue;
     const match = matchCompany(companyTokens(h.company), target);
     if (!ok(match)) continue;
-    const hit = { key: p.key, name: p.name, linkedin: p.linkedin, closeness: p.closeness, notes: p.notes,
+    const hit = { key: p.key, name: p.name, linkedin: p.linkedin, closeness: p.closeness || 'unreviewed', notes: p.notes,
       last_contacted: p.last_contacted || '', company: h.company, title: h.title, start: h.start, end: h.end,
       source: h.source, match };
     (h.current === 'yes' ? current : past).push(hit);
   }
-  const rank = (a, b) => (a.closeness === 'close' ? 0 : 1) - (b.closeness === 'close' ? 0 : 1) || a.name.localeCompare(b.name);
+  const rank = (a, b) => (RANK[a.closeness || 'unreviewed'] ?? 9) - (RANK[b.closeness || 'unreviewed'] ?? 9) || a.name.localeCompare(b.name);
   const dedupe = (list) => list.filter((x, i) => list.findIndex((y) => y.key === x.key) === i);
   const currentKeys = new Set(current.map((c) => c.key));
   return {
@@ -279,7 +288,7 @@ export function lookupCompany(people, history, company, { includeWeak = false } 
  * @returns {Record<string, { current: {name: string, closeness: string}[], past: {name: string, closeness: string}[] }>}
  */
 export function lookupCompanies(people, history, companies, { includeWeak = false } = {}) {
-  const usablePeople = people.filter((p) => ['close', 'know'].includes(p.closeness));
+  const usablePeople = people.filter(isConnection);
   const keys = new Set(usablePeople.map((p) => p.key));
   const usableHistory = history.filter((h) => h.status === 'confirmed' && keys.has(h.key));
   const out = {};
@@ -486,11 +495,11 @@ function printSummary(result) {
   const line = (h) => {
     const years = h.start || h.end ? ` (${h.start || '?'}–${h.end || (h.current ? 'now' : '?')})` : '';
     const via = h.match !== 'exact' ? ` [${h.match} match: "${h.company}"]` : '';
-    return `    · ${h.name} (${h.closeness === 'close' ? 'close' : 'know them'})${h.title ? ` — ${h.title}` : ''}${years}${via}\n        ${h.linkedin || '(no profile URL)'}${h.last_contacted ? `\n        last contacted: ${h.last_contacted}` : ''}${h.notes ? `\n        note: ${h.notes}` : ''}`;
+    return `    · ${h.name} (${closenessText(h.closeness)})${h.title ? ` — ${h.title}` : ''}${years}${via}\n        ${h.linkedin || '(no profile URL)'}${h.last_contacted ? `\n        last contacted: ${h.last_contacted}` : ''}${h.notes ? `\n        note: ${h.notes}` : ''}`;
   };
   console.log(`Who in your network knows "${result.company}"?\n`);
   if (!result.current.length && !result.past.length) {
-    console.log('  Nobody marked close or know-them has a confirmed job there.');
+    console.log("  Nobody you haven't skipped has a confirmed job there.");
     return;
   }
   if (result.current.length) {

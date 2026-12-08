@@ -1,5 +1,6 @@
 import { Handshake } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { Badge } from "@/components/ui/badge";
 import { warmLabel, warmTitle, type WarmSummary } from "@/lib/network-warm.mjs";
 
 /**
@@ -32,7 +33,7 @@ export function WarmFilterToggle({ on, count, onChange }: { on: boolean; count: 
       type="button"
       aria-pressed={on}
       onClick={() => onChange(!on)}
-      title="Show only applications at a company where someone you marked close or know-them works or used to work"
+      title="Show only applications at a company where one of your connections (anyone you haven't skipped) works or used to work"
       className={cn(
         "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors max-sm:min-h-[44px]",
         on ? "border-brand/40 bg-brand-soft text-brand-text" : "border-border bg-surface/60 text-muted hover:text-foreground",
@@ -42,5 +43,22 @@ export function WarmFilterToggle({ on, count, onChange }: { on: boolean; count: 
       Has a connection
       <span className="tabular-nums text-faint">{count}</span>
     </button>
+  );
+}
+
+const LEVEL: Record<string, { label: string; title: string; tone: "good" | "info" | "muted" }> = {
+  close: { label: "close", title: "Close: you follow up with them personally", tone: "good" },
+  know: { label: "know them", title: "You've met and talked; no personal follow-up in the first round", tone: "info" },
+  contact: { label: "contact", title: "LinkedIn connection only; you haven't met", tone: "muted" },
+  unreviewed: { label: "not sorted", title: "LinkedIn connection you haven't sorted yet on the Network page", tone: "muted" },
+};
+
+/** How well you know someone, as a small pill (personal Network extension). */
+export function ClosenessBadge({ closeness, className }: { closeness: string; className?: string }) {
+  const l = LEVEL[closeness] ?? LEVEL.unreviewed;
+  return (
+    <Badge tone={l.tone} className={className} title={l.title}>
+      {l.label}
+    </Badge>
   );
 }

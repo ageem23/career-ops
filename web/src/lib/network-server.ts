@@ -53,7 +53,7 @@ export async function readNetwork(): Promise<{ people: NetworkPerson[]; error: s
 }
 
 /**
- * People you know at `company` (close/know-them, confirmed employer rows), for
+ * People you know at `company` (anyone not skipped, confirmed employer rows), for
  * the application page. null when there is nobody, or when the network can't
  * be read: the Outreach card then simply has no warm-leads block.
  */
@@ -81,7 +81,7 @@ export async function warmCompaniesFor(companies: string[]): Promise<WarmCompani
 export type ResearchTies = {
   /** Related companies (from the review) where someone you know works or worked. */
   related: { company: RelatedCompany; leads: WarmLeads }[];
-  /** Close/know-them contacts whose name appears in the research. */
+  /** Connections (anyone not skipped) whose name appears in the research. */
   named: NamedContact[];
   /** True when the review listed related companies (older reviews did not). */
   checkedRelated: boolean;
@@ -105,7 +105,7 @@ export async function researchTiesFor(company: string, research: string | null, 
       if (leads) out.related.push({ company: c, leads });
     }
   }
-  const list = await runNetwork(["list", "--closeness=close,know"]);
+  const list = await runNetwork(["list", "--closeness=close,know,contact,unreviewed"]);
   if (list.ok && Array.isArray(list.body.people)) out.named = contactsNamedIn(research, list.body.people as NetworkPerson[]);
   return out;
 }

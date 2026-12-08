@@ -30,17 +30,18 @@ test("proseName strips credentials, maiden names, emoji and accents", () => {
   assert.equal(proseName(person({ name: "Madonna" })), "");
 });
 
-test("contactsNamedIn finds close and know-them contacts named in the research, whole names only", () => {
+test("contactsNamedIn finds connections named in the research, closest first, never skipped people", () => {
   const people = [
     person({ key: "a", name: "Jane Doe", closeness: "know", position: "CTO", company: "Hooli" }),
     person({ key: "b", name: "Ravi Patel", closeness: "close" }),
     person({ key: "c", name: "Sam Lee", closeness: "unreviewed" }),
+    person({ key: "f", name: "Kim Ng", closeness: "skip" }),
     person({ key: "d", name: "Al Ng", closeness: "close" }),
     person({ key: "e", name: "José Núñez", closeness: "close" }),
   ];
-  const text = "Hooli's CTO, Jane Doe, joined in 2021. Ravi Patel's team owns infra. Sam Lee spoke at a conference. Royal Ngata. Jose Nunez leads sales.";
+  const text = "Hooli's CTO, Jane Doe, joined in 2021. Ravi Patel's team owns infra. Sam Lee spoke at a conference. Kim Ng too. Royal Ngata. Jose Nunez leads sales.";
   const named = contactsNamedIn(text, people);
-  assert.deepEqual(named.map((n) => n.key), ["e", "b", "a"], "close first; unreviewed and partial-word matches left out");
+  assert.deepEqual(named.map((n) => n.key), ["e", "b", "a", "c"], "close, then know, then unreviewed; skipped and partial-word matches left out");
   assert.equal(named[2].now, "CTO at Hooli");
   assert.deepEqual(contactsNamedIn("", people), []);
 });

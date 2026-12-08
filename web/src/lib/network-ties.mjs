@@ -7,8 +7,8 @@
  *   1. the companies the review says are tied to this one (parent,
  *      acquisitions, former names…) are looked up in your network by
  *      network.mjs, like the company itself is;
- *   2. the research text is scanned for the names of people you marked
- *      close or know-them.
+ *   2. the research text is scanned for the names of your connections
+ *      (everyone but the people you skipped).
  */
 
 /** @typedef {import("./network-view.mjs").NetworkPerson} NetworkPerson */
@@ -70,7 +70,7 @@ export function proseName(p) {
 }
 
 /**
- * People you marked close or know-them whose name appears in the text. A
+ * Connections you haven't skipped whose name appears in the text, closest first. A
  * name match is a lead to check, not proof it is the same person.
  * @param {string} text
  * @param {NetworkPerson[]} people
@@ -83,10 +83,11 @@ export function contactsNamedIn(text, people) {
   /** @type {NamedContact[]} */
   const out = [];
   for (const p of people) {
-    if (p.closeness !== "close" && p.closeness !== "know") continue;
+    if (p.closeness === "skip") continue;
     const n = proseName(p);
     if (!n || !hay.includes(` ${n.replace(/-/g, " ")} `)) continue;
     out.push({ key: p.key, name: p.name, linkedin: p.linkedin, closeness: p.closeness, now: [p.position, p.company].filter(Boolean).join(" at ") });
   }
-  return out.sort((a, b) => (a.closeness === b.closeness ? a.name.localeCompare(b.name) : a.closeness === "close" ? -1 : 1));
+  const rank = (c) => ({ close: 0, know: 1, contact: 2 })[c] ?? 3;
+  return out.sort((a, b) => rank(a.closeness) - rank(b.closeness) || a.name.localeCompare(b.name));
 }
