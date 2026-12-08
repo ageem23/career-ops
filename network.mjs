@@ -251,18 +251,19 @@ export function lookupCompany(people, history, company, { includeWeak = false } 
     if (!p || !['close', 'know'].includes(p.closeness)) continue;
     const match = matchCompany(companyTokens(h.company), target);
     if (!ok(match)) continue;
-    const hit = { name: p.name, linkedin: p.linkedin, closeness: p.closeness, notes: p.notes, company: h.company,
-      title: h.title, start: h.start, end: h.end, source: h.source, match };
+    const hit = { key: p.key, name: p.name, linkedin: p.linkedin, closeness: p.closeness, notes: p.notes,
+      last_contacted: p.last_contacted || '', company: h.company, title: h.title, start: h.start, end: h.end,
+      source: h.source, match };
     (h.current === 'yes' ? current : past).push(hit);
   }
   const rank = (a, b) => (a.closeness === 'close' ? 0 : 1) - (b.closeness === 'close' ? 0 : 1) || a.name.localeCompare(b.name);
-  const dedupe = (list) => list.filter((x, i) => list.findIndex((y) => y.linkedin === x.linkedin && y.name === x.name) === i);
-  const currentKeys = new Set(current.map((c) => c.name + c.linkedin));
+  const dedupe = (list) => list.filter((x, i) => list.findIndex((y) => y.key === x.key) === i);
+  const currentKeys = new Set(current.map((c) => c.key));
   return {
     company,
     current: dedupe(current.sort(rank)),
     // Someone who works there now is listed once, as current.
-    past: dedupe(past.filter((p) => !currentKeys.has(p.name + p.linkedin)).sort(rank)),
+    past: dedupe(past.filter((p) => !currentKeys.has(p.key)).sort(rank)),
   };
 }
 
@@ -459,7 +460,7 @@ function printSummary(result) {
   const line = (h) => {
     const years = h.start || h.end ? ` (${h.start || '?'}–${h.end || (h.current ? 'now' : '?')})` : '';
     const via = h.match !== 'exact' ? ` [${h.match} match: "${h.company}"]` : '';
-    return `    · ${h.name} (${h.closeness === 'close' ? 'close' : 'know them'})${h.title ? ` — ${h.title}` : ''}${years}${via}\n        ${h.linkedin || '(no profile URL)'}${h.notes ? `\n        note: ${h.notes}` : ''}`;
+    return `    · ${h.name} (${h.closeness === 'close' ? 'close' : 'know them'})${h.title ? ` — ${h.title}` : ''}${years}${via}\n        ${h.linkedin || '(no profile URL)'}${h.last_contacted ? `\n        last contacted: ${h.last_contacted}` : ''}${h.notes ? `\n        note: ${h.notes}` : ''}`;
   };
   console.log(`Who in your network knows "${result.company}"?\n`);
   if (!result.current.length && !result.past.length) {

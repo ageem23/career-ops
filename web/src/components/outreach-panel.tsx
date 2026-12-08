@@ -9,6 +9,8 @@ import { CLAUDE_DESKTOP_URL } from "@/lib/deep-prompt.mjs";
 import { TaskList } from "@/components/tasks/task-list";
 import { parseAddTaskCommands } from "@/lib/contacto-prompt.mjs";
 import { compareTasks, type Task } from "@/lib/tasks.mjs";
+import { NetworkLeads } from "@/components/network/network-leads";
+import type { WarmLeads } from "@/lib/network-warm.mjs";
 
 const CONTACTO_LABELS: PromptActionLabels = {
   copy: "Copy contacto prompt",
@@ -165,12 +167,17 @@ export function OutreachPanel({
   claudeUrl = CLAUDE_DESKTOP_URL,
   tasks,
   today,
+  leads = null,
+  company = "",
 }: {
   n: string;
   prompt: string;
   claudeUrl?: string;
   tasks: Task[];
   today: string;
+  /** People you know at this company (personal Network extension). */
+  leads?: WarmLeads | null;
+  company?: string;
 }) {
   const open = tasks.filter((t) => t.status === "pending").sort(compareTasks);
   const closed = tasks.filter((t) => t.status !== "pending").sort((a, b) => b.num - a.num);
@@ -181,6 +188,8 @@ export function OutreachPanel({
         <h2 id="outreach-heading" className="text-sm font-medium text-foreground">Outreach</h2>
         {open.length > 0 && <span className="text-xs text-muted">{open.length} open task{open.length === 1 ? "" : "s"}</span>}
       </div>
+
+      {leads && <NetworkLeads leads={leads} company={company} today={today} inPrompt={!!prompt} />}
 
       {prompt && (
         <>

@@ -43,6 +43,7 @@ import { OutreachPanel } from "@/components/outreach-panel";
 import { ClaudeCodeMenu, type ClaudeCodeItem } from "@/components/claude-code-menu";
 import { askPrompt, coverBuildPrompt, salaryPrompt, sourceEditPrompt } from "@/lib/claude-code-handoff.mjs";
 import type { Task } from "@/lib/tasks.mjs";
+import type { WarmLeads } from "@/lib/network-warm.mjs";
 import type { CvGateState } from "@/lib/cv-gate-server";
 
 // Progressive disclosure of the report. Current oferta.md writes letter F as
@@ -72,6 +73,7 @@ export function ReportView({
   cvGate = null,
   contactoPrompt = "",
   tasks = [],
+  networkLeads = null,
   today = "",
   claudeCwd = "",
   coverRunLog = null,
@@ -108,6 +110,8 @@ export function ReportView({
   coverRunLog?: string | null;
   /** This application's rows in data/tasks.md. */
   tasks?: Task[];
+  /** People you know at this company (personal Network extension, network-server.ts). */
+  networkLeads?: WarmLeads | null;
   /** Local YYYY-MM-DD, for due-date badges. */
   today?: string;
 }) {
@@ -145,8 +149,8 @@ export function ReportView({
     { label: "Change CV or article content", hint: "Edit cv.md or article-digest.md for every future CV", prompt: sourceEditPrompt(handoffApp) },
     { label: "Ask about this application", hint: "Open-ended question with the report and tracker row loaded", prompt: askPrompt(handoffApp) },
   ];
-  const outreachPanel = app && (contactoPrompt || tasks.length > 0) && (
-    <OutreachPanel n={id} prompt={contactoPrompt} tasks={tasks} today={today} />
+  const outreachPanel = app && (contactoPrompt || tasks.length > 0 || networkLeads) && (
+    <OutreachPanel n={id} prompt={contactoPrompt} tasks={tasks} today={today} leads={networkLeads} company={app.company} />
   );
 
   return (

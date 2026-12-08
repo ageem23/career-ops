@@ -12,6 +12,8 @@ import { readDeepResearchUrl } from "@/lib/deep-prompt-server";
 import { researchContext } from "@/lib/research-server";
 import { cvGateState } from "@/lib/cv-gate-server";
 import { contactoPromptFor } from "@/lib/contacto-prompt-server";
+import { networkLeadsFor } from "@/lib/network-server";
+import { addWarmLeads } from "@/lib/network-warm.mjs";
 import { tasksForApp } from "@/lib/tasks-server";
 import { localISODate } from "@/lib/followups";
 import { applyPostingUrl } from "@/lib/posting-url.mjs";
@@ -53,6 +55,9 @@ export default async function ReportPage({ params, searchParams }: {
   // Same resolution as the report page's "posting" link (a tracker URL cell can be a markdown link).
   const postingUrl =
     applyPostingUrl(parseReport(report?.content ?? "").fields.find((f) => f.label === "URL")?.value, app?.url, app?.applyLink) || "";
+  // People you know there (personal Network extension): shown in the Outreach
+  // card, and named in the contacto prompt so Claude drafts the referral or intro ask.
+  const networkLeads = app ? await networkLeadsFor(app.company) : null;
   return (
     <ReportView
       id={id}
@@ -69,7 +74,8 @@ export default async function ReportPage({ params, searchParams }: {
       deepResearchUrl={readDeepResearchUrl()}
       research={{ rel: research.researchRel, text: research.research, review: research.review }}
       cvGate={report ? cvGateState(id) : null}
-      contactoPrompt={contactoPromptFor(app, postingUrl)}
+      contactoPrompt={addWarmLeads(contactoPromptFor(app, postingUrl), networkLeads, app?.company ?? "")}
+      networkLeads={networkLeads}
       tasks={app ? tasksForApp(app.n) : []}
       today={localISODate()}
       claudeCwd={claudeCwd}

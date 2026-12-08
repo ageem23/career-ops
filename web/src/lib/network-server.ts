@@ -4,6 +4,7 @@ import path from "node:path";
 import { careerOpsRoot, rootScript } from "@/lib/career-ops";
 import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
 import type { NetworkPerson } from "@/lib/network-view.mjs";
+import { hasWarmLeads, type WarmLeads } from "@/lib/network-warm.mjs";
 
 // The Network page orchestrates the root network.mjs (personal extension):
 // every read and write goes through that script, which owns the file format,
@@ -48,6 +49,19 @@ export async function readNetwork(): Promise<{ people: NetworkPerson[]; error: s
   const r = await runNetwork(["list"]);
   if (!r.ok) return { people: [], error: String(r.body.error ?? "Could not read your network.") };
   return { people: (r.body.people as NetworkPerson[]) ?? [], error: "" };
+}
+
+/**
+ * People you know at `company` (close/know-them, confirmed employer rows), for
+ * the application page. null when there is nobody, or when the network can't
+ * be read: the Outreach card then simply has no warm-leads block.
+ */
+export async function networkLeadsFor(company: string): Promise<WarmLeads | null> {
+  if (!company.trim() || !fs.existsSync(/* turbopackIgnore: true */ path.join(careerOpsRoot(), "data", "network-people.tsv"))) return null;
+  const r = await runNetwork(["lookup", `--company=${company}`]);
+  if (!r.ok) return null;
+  const leads = r.body as unknown as WarmLeads;
+  return Array.isArray(leads.current) && Array.isArray(leads.past) && hasWarmLeads(leads) ? leads : null;
 }
 
 /** The export on disk, so the page can say when it was last downloaded. */

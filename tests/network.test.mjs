@@ -104,6 +104,8 @@ test('lookupCompany: close/know only, confirmed rows only, current vs past', () 
   const datavant = lookupCompany(people, history, 'Datavant');
   assert.deepEqual(datavant.current.map((h) => h.name), ['Ravi Patel']);
   assert.deepEqual(datavant.past.map((h) => h.name), ['Jane Doe']);
+  assert.equal(datavant.past[0].key, 'li:janedoe', 'hits carry the key, so the web can mark them contacted');
+  assert.equal(datavant.past[0].last_contacted, '');
   assert.equal(lookupCompany(people, history, 'Globex').past.length, 0);
   history = history.map((h) => (h.company === 'Globex' ? { ...h, status: 'confirmed' } : h));
   assert.equal(lookupCompany(people, history, 'Globex').past.length, 1);
