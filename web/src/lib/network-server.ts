@@ -5,6 +5,7 @@ import { careerOpsRoot, rootScript } from "@/lib/career-ops";
 import { resolveCodeRoot } from "@/lib/core/code-root.mjs";
 import type { NetworkPerson } from "@/lib/network-view.mjs";
 import { hasWarmLeads, type WarmCompanies, type WarmLeads } from "@/lib/network-warm.mjs";
+import { contactsToCheck } from "@/lib/network-research.mjs";
 
 // The Network page orchestrates the root network.mjs (personal extension):
 // every read and write goes through that script, which owns the file format,
@@ -75,6 +76,20 @@ export async function warmCompaniesFor(companies: string[]): Promise<WarmCompani
   const r = await runNetwork(["companies"], JSON.stringify(names));
   const found = r.ok ? r.body.companies : null;
   return found && typeof found === "object" ? (found as WarmCompanies) : {};
+}
+
+/**
+ * The close/know-them contacts whose employer history rides along on this
+ * application's deep research and contacto prompts, and against whom a pasted
+ * reply is read. Notes are blanked: they never leave the server for a prompt.
+ * Empty when there is no network or it can't be read.
+ */
+export async function contactsForCheck(): Promise<{ people: NetworkPerson[]; omitted: number }> {
+  if (!fs.existsSync(/* turbopackIgnore: true */ path.join(careerOpsRoot(), "data", "network-people.tsv"))) return { people: [], omitted: 0 };
+  const r = await runNetwork(["list", "--closeness=close,know"]);
+  if (!r.ok || !Array.isArray(r.body.people)) return { people: [], omitted: 0 };
+  const picked = contactsToCheck(r.body.people as NetworkPerson[]);
+  return { people: picked.people.map((p) => ({ ...p, notes: "" })), omitted: picked.omitted };
 }
 
 /** The export on disk, so the page can say when it was last downloaded. */

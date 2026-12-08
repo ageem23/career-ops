@@ -11,6 +11,9 @@ import { parseAddTaskCommands } from "@/lib/contacto-prompt.mjs";
 import { compareTasks, type Task } from "@/lib/tasks.mjs";
 import { NetworkLeads } from "@/components/network/network-leads";
 import type { WarmLeads } from "@/lib/network-warm.mjs";
+import type { NetworkPerson } from "@/lib/network-view.mjs";
+import { ContactsFromReply } from "@/components/network/contacts-from-reply";
+import { newResearchRows, parseHistoryReply } from "@/lib/network-research.mjs";
 
 const CONTACTO_LABELS: PromptActionLabels = {
   copy: "Copy contacto prompt",
@@ -26,7 +29,7 @@ const CONTACTO_LABELS: PromptActionLabels = {
  * commands are parsed here and never run: the candidate sees each task and
  * picks which to add to data/tasks.md.
  */
-function TaskPaste({ n }: { n: string }) {
+function TaskPaste({ n, contacts, company }: { n: string; contacts: NetworkPerson[]; company: string }) {
   const router = useRouter();
   const [text, setText] = useState("");
   const [skip, setSkip] = useState<Set<number>>(new Set());
@@ -59,7 +62,8 @@ function TaskPaste({ n }: { n: string }) {
       const added = Array.isArray(body?.added) ? body.added.length : 0;
       const dupes = Number(body?.duplicates) || 0;
       setDone(`Added ${added} task${added === 1 ? "" : "s"}${dupes ? ` · ${dupes} already tracked` : ""}.`);
-      setText("");
+      // Keep a reply whose contacts' employers are still to review below.
+      if (!contacts.length || !newResearchRows(parseHistoryReply(text, contacts).rows).length) setText("");
       setSkip(new Set());
       router.refresh();
     } catch {
@@ -82,6 +86,7 @@ function TaskPaste({ n }: { n: string }) {
         placeholder="Paste Claude's whole reply, or just its node add-task.mjs block. Nothing is run; each command becomes a task you can review first."
         className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground focus:border-brand/50 focus:outline-none"
       />
+      <ContactsFromReply text={text} contacts={contacts} company={company} />
       {text.trim() && tasks.length === 0 && parsed.errors.length === 0 && (
         <p className="mt-1 text-xs text-muted">No add-task.mjs commands found in the pasted text.</p>
       )}
@@ -169,6 +174,7 @@ export function OutreachPanel({
   today,
   leads = null,
   company = "",
+  contacts = [],
 }: {
   n: string;
   prompt: string;
@@ -178,6 +184,8 @@ export function OutreachPanel({
   /** People you know at this company (personal Network extension). */
   leads?: WarmLeads | null;
   company?: string;
+  /** Close/know-them contacts the prompt also asked about. */
+  contacts?: NetworkPerson[];
 }) {
   const open = tasks.filter((t) => t.status === "pending").sort(compareTasks);
   const closed = tasks.filter((t) => t.status !== "pending").sort((a, b) => b.num - a.num);
@@ -196,6 +204,8 @@ export function OutreachPanel({
           <p className="mt-2 text-sm text-muted">
             Have Claude find the hiring manager, recruiter and peers for this role and draft connection messages. Its reply ends
             with an add-task block; paste it below to track each contact.
+            {contacts.length > 0 &&
+              ` It also looks up where your ${contacts.length} close and know-them contact${contacts.length === 1 ? "" : "s"} have worked; employers it finds are offered for review when you paste.`}
           </p>
           <div className="mt-3">
             <DeepPromptActions prompt={prompt} claudeUrl={claudeUrl} labels={CONTACTO_LABELS} />
@@ -231,7 +241,7 @@ export function OutreachPanel({
           Add tasks from Claude&apos;s reply
           <ChevronDown className="size-4 text-faint transition-transform group-open:rotate-180" />
         </summary>
-        <TaskPaste n={n} />
+        <TaskPaste n={n} contacts={contacts} company={company} />
       </details>
     </section>
   );

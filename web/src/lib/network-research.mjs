@@ -27,15 +27,13 @@ function employerLine(h) {
 }
 
 /**
- * The prompt for a handful of people. Each person carries an id (their
+ * The numbered people list both prompts use. Each person carries an id (their
  * network key) that Claude echoes in its JSON, so the reply maps back to the
- * right row even when two people share a name.
+ * right row even when two people share a name. Notes are never included.
  * @param {NetworkPerson[]} people
- * @returns {string} "" when the list is empty
  */
-export function buildHistoryPrompt(people) {
-  if (!people.length) return "";
-  const list = people
+function peopleList(people) {
+  return people
     .map((p, i) => {
       const now = [p.position, p.company].filter(Boolean).join(" at ") || "no current job listed";
       const onFile = p.history.filter((h) => h.status !== "rejected").map(employerLine);
@@ -52,28 +50,15 @@ export function buildHistoryPrompt(people) {
         .join("\n");
     })
     .join("\n\n");
+}
 
-  return `I'm mapping where people in my professional network have worked, so I can see who could refer me or introduce me at a company. For each person below, find their past employers from public sources, then give me the list in the exact format at the end.
-
-## People
-
-${list}
-
-## How to research
-
-- Use public sources: company team and about pages, press releases and news, conference and podcast speaker bios, personal sites and blogs, GitHub, published papers or patents, and search-result snippets of their public LinkedIn profile. Don't sign in to anything.
+const RESEARCH_RULES = `- Use public sources: company team and about pages, press releases and news, conference and podcast speaker bios, personal sites and blogs, GitHub, published papers or patents, and search-result snippets of their public LinkedIn profile. Don't sign in to anything.
 - Make sure it's the same person. A name alone is not enough: match on the current job above, their field, or their location. If you can't tell, leave the employer out, or mark it low confidence and say why.
 - Only list an employer you found a source for. Never fill a gap with a guess about a typical career path.
 - Skip employers already on file or ruled out, unless you found start or end years that are missing for one on file.
-- Years only (YYYY). Leave start or end empty when the source doesn't say.
+- Years only (YYYY). Leave start or end empty when the source doesn't say.`;
 
-## Reply format
-
-First, a short note per person: what you found and anything you're unsure of. People you found nothing for belong in the notes only.
-
-Then one \`\`\`json code block holding a single array, one object per employer:
-
-\`\`\`json
+const JSON_FORMAT = `\`\`\`json
 [
   {
     "id": "the id from the list above",
@@ -89,6 +74,119 @@ Then one \`\`\`json code block holding a single array, one object per employer:
   }
 ]
 \`\`\``;
+
+/**
+ * The prompt for a handful of people.
+ * @param {NetworkPerson[]} people
+ * @returns {string} "" when the list is empty
+ */
+export function buildHistoryPrompt(people) {
+  if (!people.length) return "";
+  return `I'm mapping where people in my professional network have worked, so I can see who could refer me or introduce me at a company. For each person below, find their past employers from public sources, then give me the list in the exact format at the end.
+
+## People
+
+${peopleList(people)}
+
+## How to research
+
+${RESEARCH_RULES}
+
+## Reply format
+
+First, a short note per person: what you found and anything you're unsure of. People you found nothing for belong in the notes only.
+
+Then one \`\`\`json code block holding a single array, one object per employer:
+
+${JSON_FORMAT}`;
+}
+
+/** How many contacts ride along on a deep research or contacto prompt. */
+export const MAX_CHECK_PEOPLE = 20;
+
+/**
+ * The contacts to check on a company prompt: people you marked close or
+ * know-them, close first, then the ones whose history isn't marked complete.
+ * @param {NetworkPerson[]} people
+ * @returns {{ people: NetworkPerson[], omitted: number }}
+ */
+export function contactsToCheck(people) {
+  const rank = (p) => (p.closeness === "close" ? 0 : 2) + (p.history_state === "complete" ? 1 : 0);
+  const mine = people.filter((p) => p.closeness === "close" || p.closeness === "know").sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  return { people: mine.slice(0, MAX_CHECK_PEOPLE), omitted: Math.max(0, mine.length - MAX_CHECK_PEOPLE) };
+}
+
+/**
+ * The "where have my contacts worked" section appended to a deep research or
+ * contacto prompt: Claude researches each contact's employer history while it
+ * researches the company, and calls out any tie to it. The reply's JSON reads
+ * back through parseHistoryReply.
+ * @param {NetworkPerson[]} people from contactsToCheck
+ * @param {string} company
+ */
+export function networkCheckSection(people, company) {
+  if (!people.length) return "";
+  const at = company.trim() || "this company";
+  return `## Extra task: where have my contacts worked?
+
+While you research ${at}, also look up the employer history of the people below. They are my LinkedIn connections, people I know well. I want to know who could refer me or introduce me, here and at other companies.
+
+${peopleList(people)}
+
+How to research them:
+
+${RESEARCH_RULES}
+- Look hardest for any tie to ${at}: current or former employees, including at its parent company, subsidiaries, companies it acquired, or under a former name. Say which in the evidence.
+- This is a side task. Keep it out of the main write-up above, except for one line naming anyone tied to ${at}.
+
+At the very end of your reply, add a "## My contacts" section: a short note per person (what you found, anything you're unsure of), then one \`\`\`json code block holding a single array, one object per employer found:
+
+${JSON_FORMAT}
+
+If you found nothing for anyone, write an empty array: \`[]\`.`;
+}
+
+/**
+ * Append the contacts section to a prompt (separated by a rule). The prompt
+ * comes back unchanged when it is empty or there is nobody to check.
+ * @param {string} prompt
+ * @param {NetworkPerson[]} people
+ * @param {string} company
+ */
+export function addNetworkCheck(prompt, people, company) {
+  const section = prompt ? networkCheckSection(people, company) : "";
+  return section ? `${prompt.trimEnd()}\n\n---\n\n${section}\n` : prompt;
+}
+
+const SUFFIX = /\b(incorporated|inc|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|group|holdings)\b/g;
+const companyKey = (s) => fold(s).replace(/[^a-z0-9 ]+/g, " ").replace(SUFFIX, " ").replace(/\s+/g, " ").trim();
+
+/**
+ * Loose same-employer check for flagging reply rows: "Globex, Inc." and
+ * "Globex" match, as does a longer name that starts with the shorter one at a
+ * word boundary ("Globex Health"). Display only; network.mjs does the real matching.
+ */
+export function sameCompany(a, b) {
+  const x = companyKey(a);
+  const y = companyKey(b);
+  if (!x || !y) return false;
+  const [s, l] = x.length <= y.length ? [x, y] : [y, x];
+  return s === l || l.startsWith(`${s} `);
+}
+
+/**
+ * Reply rows that would add something: the employer isn't already on file
+ * (or ruled out) for that person. Rows that only fill in years still count
+ * when the row on file has no years.
+ * @param {ResearchRow[]} rows
+ */
+export function newResearchRows(rows) {
+  return rows.filter((r) => {
+    const known = r.person.history.filter((h) => sameCompany(h.company, r.company));
+    if (!known.length) return true;
+    if (known.some((h) => h.status === "rejected")) return false;
+    return known.every((h) => !h.start && !h.end) && Boolean(r.start || r.end);
+  });
 }
 
 /** Every ```json (or bare ```) block whose body parses as an array, else the outermost […] in the text. */

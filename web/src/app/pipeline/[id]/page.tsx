@@ -12,8 +12,9 @@ import { readDeepResearchUrl } from "@/lib/deep-prompt-server";
 import { researchContext } from "@/lib/research-server";
 import { cvGateState } from "@/lib/cv-gate-server";
 import { contactoPromptFor } from "@/lib/contacto-prompt-server";
-import { networkLeadsFor } from "@/lib/network-server";
+import { contactsForCheck, networkLeadsFor } from "@/lib/network-server";
 import { addWarmLeads } from "@/lib/network-warm.mjs";
+import { addNetworkCheck } from "@/lib/network-research.mjs";
 import { tasksForApp } from "@/lib/tasks-server";
 import { localISODate } from "@/lib/followups";
 import { applyPostingUrl } from "@/lib/posting-url.mjs";
@@ -58,6 +59,9 @@ export default async function ReportPage({ params, searchParams }: {
   // People you know there (personal Network extension): shown in the Outreach
   // card, and named in the contacto prompt so Claude drafts the referral or intro ask.
   const networkLeads = app ? await networkLeadsFor(app.company) : null;
+  // Your close/know-them contacts: both Claude prompts also ask where they have
+  // worked, and a pasted reply's employers can be added for review.
+  const contacts = await contactsForCheck();
   return (
     <ReportView
       id={id}
@@ -74,8 +78,13 @@ export default async function ReportPage({ params, searchParams }: {
       deepResearchUrl={readDeepResearchUrl()}
       research={{ rel: research.researchRel, text: research.research, review: research.review }}
       cvGate={report ? cvGateState(id) : null}
-      contactoPrompt={addWarmLeads(contactoPromptFor(app, postingUrl), networkLeads, app?.company ?? "")}
+      contactoPrompt={addNetworkCheck(
+        addWarmLeads(contactoPromptFor(app, postingUrl), networkLeads, app?.company ?? ""),
+        contacts.people,
+        app?.company ?? "",
+      )}
       networkLeads={networkLeads}
+      contacts={contacts.people}
       tasks={app ? tasksForApp(app.n) : []}
       today={localISODate()}
       claudeCwd={claudeCwd}

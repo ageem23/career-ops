@@ -1,7 +1,7 @@
 // Network page (personal extension): the Claude history-research prompt and the reader for its reply.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildHistoryPrompt, parseHistoryReply } from "../../src/lib/network-research.mjs";
+import { addNetworkCheck, buildHistoryPrompt, contactsToCheck, newResearchRows, parseHistoryReply, sameCompany } from "../../src/lib/network-research.mjs";
 
 const row = (over) => ({
   id: 1, key: "", company: "", title: "", start: "", end: "", current: "", source: "manual", source_url: "", status: "confirmed", added: "", ...over,
@@ -73,4 +73,52 @@ test("parseHistoryReply falls back to an unambiguous name, and reports what it c
 
 test("parseHistoryReply on text with no JSON", () => {
   assert.deepEqual(parseHistoryReply("I could not find anything.", [JANE]), { rows: [], errors: [], found: false });
+});
+
+test("contactsToCheck keeps close and know-them people, close first, unfinished history before complete", () => {
+  const done = person({ key: "a", name: "Amy Done", closeness: "close", history_state: "complete" });
+  const open = person({ key: "b", name: "Bo Open", closeness: "close" });
+  const know = person({ key: "c", name: "Cy Know", closeness: "know" });
+  const skip = person({ key: "d", name: "Di Skip", closeness: "skip" });
+  const unrev = person({ key: "e", name: "Ed New", closeness: "unreviewed" });
+  const r = contactsToCheck([know, skip, done, unrev, open]);
+  assert.deepEqual(r.people.map((p) => p.key), ["b", "a", "c"]);
+  assert.equal(r.omitted, 0);
+  const many = Array.from({ length: 25 }, (_, i) => person({ key: `k${i}`, name: `P ${String(i).padStart(2, "0")}`, closeness: "know" }));
+  const capped = contactsToCheck(many);
+  assert.equal(capped.people.length, 20);
+  assert.equal(capped.omitted, 5);
+});
+
+test("addNetworkCheck appends the contacts task to a company prompt, without notes", () => {
+  const out = addNetworkCheck("# Deep research\n\nResearch Initech.\n", [JANE, RAVI], "Initech");
+  assert.match(out, /^# Deep research\n\nResearch Initech\.\n\n---\n\n## Extra task: where have my contacts worked\?/);
+  assert.match(out, /1\. id: li:jane-doe/);
+  assert.match(out, /any tie to Initech: current or former employees, including at its parent company/);
+  assert.match(out, /"## My contacts" section/);
+  assert.match(out, /```json\n\[/);
+  assert.doesNotMatch(out, /private note/);
+  assert.equal(addNetworkCheck("prompt", [], "Initech"), "prompt", "nobody to check: unchanged");
+  assert.equal(addNetworkCheck("", [JANE], "Initech"), "", "no prompt: nothing to add to");
+  // The reply to it reads back with the existing parser.
+  const reply = `Main research…\n\n## My contacts\n\nJane worked at Initech.\n\n\`\`\`json\n[{"id":"li:jane-doe","name":"Jane Doe","company":"Hooli","source_url":"https://x.test/a","confidence":"high"}]\n\`\`\``;
+  assert.equal(parseHistoryReply(reply, [JANE, RAVI]).rows[0].company, "Hooli");
+});
+
+test("sameCompany folds suffixes and punctuation, and allows a longer name at a word boundary", () => {
+  assert.ok(sameCompany("Globex, Inc.", "globex"));
+  assert.ok(sameCompany("Globex Health", "Globex Corp"));
+  assert.ok(!sameCompany("Globexa", "Globex"));
+  assert.ok(!sameCompany("", "Globex"));
+});
+
+test("newResearchRows drops employers already on file or ruled out, keeps ones that add missing years", () => {
+  const reply = (rows) => parseHistoryReply(`\`\`\`json\n${JSON.stringify(rows)}\n\`\`\``, [JANE]).rows;
+  const rows = reply([
+    { id: "li:jane-doe", company: "Initech, Inc.", start: "2016" }, // on file with years
+    { id: "li:jane-doe", company: "Umbrella" }, // ruled out
+    { id: "li:jane-doe", company: "Globex", start: "2021" }, // on file without years: adds them
+    { id: "li:jane-doe", company: "Hooli" }, // new
+  ]);
+  assert.deepEqual(newResearchRows(rows).map((r) => r.company), ["Globex", "Hooli"]);
 });
