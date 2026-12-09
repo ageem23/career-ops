@@ -105,3 +105,16 @@ test("selectRange selects or clears every shown row between the anchor and the s
   assert.deepEqual(sorted(selectRange(new Set(["e"]), keys, "gone", "b")), ["b", "e"], "anchor not shown: only the clicked row");
   assert.deepEqual(sorted(selectRange(new Set(), keys, null, "c")), ["c"], "no anchor yet");
 });
+
+test("the Auto-read failed filter lists failed and interrupted nightly reads", () => {
+  const base = { key: "", name: "", linkedin: "", closeness: "close", history_state: "not-started", history: [], company: "", position: "", notes: "" };
+  const people = [
+    { ...base, key: "a", name: "A", profile_read: "failed" },
+    { ...base, key: "b", name: "B", profile_read: "reading" },
+    { ...base, key: "c", name: "C", profile_read: "ok" },
+    { ...base, key: "d", name: "D" },
+  ];
+  assert.deepEqual(filterPeople(people, { history: "read-failed" }).map((p) => p.key), ["a", "b"]);
+  assert.equal(filterCounts(people)["h:read-failed"], 2);
+  assert.equal(filterCounts(people)["h:not-started"], 4, "a read mark does not change the history state");
+});

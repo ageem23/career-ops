@@ -16,6 +16,7 @@
  *   key: string, name: string, linkedin: string, closeness: string, history_complete: string,
  *   company: string, position: string, connected_on: string, in_export: string, notes: string,
  *   first_seen: string, updated: string, first_name: string, last_name: string, last_contacted: string,
+ *   profile_read?: string, profile_read_on?: string, profile_read_note?: string,
  *   history_state: string, history: EmployerRow[]
  * }} NetworkPerson
  */
@@ -102,7 +103,20 @@ export const HISTORY_FILTERS = [
   { value: "needs-review", label: "Needs review" },
   { value: "started", label: "Started" },
   { value: "complete", label: "Complete" },
+  // Not a history state: the nightly profile read (network-read.mjs) failed or
+  // was cut off for these people, and it never retries. Paste them by hand.
+  { value: "read-failed", label: "Auto-read failed" },
 ];
+
+/** The nightly read failed or was interrupted: do this one by hand. @param {NetworkPerson} p */
+export const readFailed = (p) => p.profile_read === "failed" || p.profile_read === "reading";
+
+/** @param {NetworkPerson} p @param {string} history */
+function matchesHistory(p, history) {
+  if (history === "any") return true;
+  if (history === "read-failed") return readFailed(p);
+  return p.history_state === history;
+}
 
 /** @param {string} value */
 export function closenessLabel(value) {
@@ -144,7 +158,7 @@ export function filterPeople(people, { closeness = "active", history = "any", co
   const q = query.trim().toLowerCase();
   return people.filter((p) => {
     if (!matchesCloseness(p, closeness)) return false;
-    if (history !== "any" && p.history_state !== history) return false;
+    if (!matchesHistory(p, history)) return false;
     if (!matchesContact(p, contact)) return false;
     if (!q) return true;
     const hay = [p.name, p.company, p.position, p.notes, ...p.history.filter((h) => h.status !== "rejected").map((h) => h.company)]
@@ -167,7 +181,7 @@ export function filterCounts(people, closeness = "active") {
   for (const f of CLOSENESS_FILTERS) counts[`c:${f.value}`] = people.filter((p) => matchesCloseness(p, f.value)).length;
   const inCloseness = people.filter((p) => matchesCloseness(p, closeness));
   for (const f of HISTORY_FILTERS) {
-    counts[`h:${f.value}`] = f.value === "any" ? inCloseness.length : inCloseness.filter((p) => p.history_state === f.value).length;
+    counts[`h:${f.value}`] = inCloseness.filter((p) => matchesHistory(p, f.value)).length;
   }
   for (const f of CONTACT_FILTERS) counts[`k:${f.value}`] = inCloseness.filter((p) => matchesContact(p, f.value)).length;
   return counts;

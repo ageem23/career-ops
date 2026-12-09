@@ -25,9 +25,12 @@
  *
  * Run:
  *   node network.mjs import [--csv <path>] [--json]
- *   node network.mjs list [--closeness close,know] [--history not-started,needs-review,started,complete] [--json]
+ *   node network.mjs list [--closeness close,know] [--history not-started,needs-review,started,complete]
+ *                         [--read none,ok,failed,reading] [--json]
  *   node network.mjs set --url <url[,url…]> --closeness <unreviewed|close|know|contact|skip> [--json]
  *   node network.mjs complete --url <url> [--undo] [--json]
+ *   node network.mjs read-reset --url <url[,url…]> [--json]  (clear the automatic-read mark so the nightly
+ *                                                       network-read.mjs may try them again)
  *   node network.mjs note --url <url> --text "<note>" [--json]
  *   node network.mjs contacted --url <url[,url…]> [--date YYYY-MM-DD | --clear] [--json]   (default date: today)
  *   node network.mjs parse-experience [--json]          (LinkedIn Experience text on stdin; prints roles, writes nothing)
@@ -67,14 +70,20 @@ export function closenessText(c) {
 }
 export const HISTORY_STATES = ['not-started', 'needs-review', 'started', 'complete'];
 export const HISTORY_STATUSES = ['proposed', 'confirmed', 'rejected'];
-export const HISTORY_SOURCES = ['export', 'search', 'pasted', 'manual'];
+// profile: read off their LinkedIn Experience page by network-read.mjs.
+export const HISTORY_SOURCES = ['export', 'search', 'pasted', 'manual', 'profile'];
+// The automatic profile read (network-read.mjs), per person. '' = never tried.
+// reading: a read began and never finished (the run died mid-profile). Only ok
+// is a success; failed and reading both mean "do this one by hand", and
+// nothing but `read-reset` puts the person back in the nightly queue.
+export const READ_STATES = ['ok', 'failed', 'reading'];
 
 // The columns a people file must have. Columns added later (PEOPLE_ADDED) are
 // optional on read, so a file written before them still loads; the next write
 // adds them.
 const PEOPLE_REQUIRED = ['key', 'name', 'linkedin', 'closeness', 'history_complete', 'company', 'position',
   'connected_on', 'in_export', 'notes', 'first_seen', 'updated'];
-const PEOPLE_ADDED = ['first_name', 'last_name', 'last_contacted'];
+const PEOPLE_ADDED = ['first_name', 'last_name', 'last_contacted', 'profile_read', 'profile_read_on', 'profile_read_note'];
 export const PEOPLE_COLUMNS = [...PEOPLE_REQUIRED, ...PEOPLE_ADDED];
 const HISTORY_REQUIRED = ['id', 'key', 'company', 'title', 'start', 'end', 'current', 'source', 'source_url',
   'status', 'added'];
@@ -236,7 +245,7 @@ export function historyState(person, rows) {
   return 'not-started';
 }
 
-export function listPeople(people, history, { closeness = [], states = [] } = {}) {
+export function listPeople(people, history, { closeness = [], states = [], read = [] } = {}) {
   return people
     .map((p) => {
       const rows = history.filter((h) => h.key === p.key).sort((a, b) => (b.current === 'yes') - (a.current === 'yes') || a.id - b.id);
@@ -244,6 +253,7 @@ export function listPeople(people, history, { closeness = [], states = [] } = {}
     })
     .filter((p) => !closeness.length || closeness.includes(p.closeness || 'unreviewed'))
     .filter((p) => !states.length || states.includes(p.history_state))
+    .filter((p) => !read.length || read.includes(p.profile_read || 'none'))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -373,6 +383,105 @@ export function addHistoryRows(people, history, inputs, today) {
   return { history: rows, added, skipped, merged };
 }
 
+// --- Automatic profile reads (network-read.mjs) ---------------------------------
+
+/** How many profile reads were started on `today` (any outcome): the daily cap counts these. */
+export function readsStartedOn(people, today) {
+  return people.filter((p) => p.profile_read && p.profile_read_on === today).length;
+}
+
+/**
+ * Who the next automatic read takes, at most `limit` minus what today already
+ * started. Only people with a LinkedIn /in/ profile, at the given closeness,
+ * whose history is not-started and who were never tried: a failed or
+ * interrupted read is never picked again (see READ_STATES).
+ */
+export function pickProfileReads(people, history, { limit, today, closeness = ['close'] }) {
+  const budget = Math.max(0, limit - readsStartedOn(people, today));
+  if (!budget) return [];
+  return people
+    .filter((p) => closeness.includes(p.closeness || 'unreviewed'))
+    .filter((p) => p.key.startsWith('li:') && !p.profile_read)
+    .filter((p) => historyState(p, history) === 'not-started')
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, budget);
+}
+
+/** The Experience page of a profile: the full list, which the profile page itself cuts short. */
+export function experienceUrl(person) {
+  return `https://www.linkedin.com/in/${encodeURIComponent(person.key.slice(3))}/details/experience/`;
+}
+
+/**
+ * Check roles read off someone's Experience page against what the export says,
+ * before anything is saved. Returns '' when they look right, or why not. The
+ * export's current employer is the one fact we already trust: if none of the
+ * roles read is that company, the page was misread (or is not theirs).
+ */
+export function checkReadRoles(person, roles) {
+  if (!roles.length) return 'no roles found on the Experience page';
+  if (person.company && !roles.some((r) => sameCompany(r.company, person.company))) {
+    return `read ${roles.length} role(s), but none is ${person.company}, the current employer in your export`;
+  }
+  return '';
+}
+
+// A company cell that is really a location line ("Chicago, Illinois, United
+// States", "Greater Boston Area", "Remote"). Narrow on purpose: "Metropolitan
+// Opera" is a company.
+const LOCATION_LIKE = /(?:^|,\s*)(?:united states|united kingdom|canada|india)$|\b(?:metropolitan|metro|greater \S.*) area$|^(?:remote|hybrid|on-site|onsite)$|^[^,]+,\s*[A-Z]{2}$/i;
+
+/**
+ * Why one role read off an Experience page looks misread, or '' when it looks
+ * right. Only shapes a parser slip produces: a date, duration, employment type
+ * or location where the company should be, the title repeated as the company,
+ * a section heading, or years that cannot be. A role flagged here is saved for
+ * you to confirm; the rest of the read is confirmed.
+ */
+export function suspectRole(role, today) {
+  const company = String(role.company ?? '').trim();
+  const year = Number(String(today).slice(0, 4)) || new Date().getFullYear();
+  if (!/\p{L}/u.test(company)) return 'the company has no letters';
+  if (company.length > 100) return 'the company is unusually long';
+  if (company.includes(' · ')) return 'the company still carries a " · " suffix';
+  if (DATE_RANGE.test(company) || DURATION.test(company) || EMPLOYMENT.test(company)) return 'the company reads like a date or job type';
+  if (SECTION_END.test(company) || /^experience$/i.test(company)) return 'the company reads like a section heading';
+  if (LOCATION_LIKE.test(company)) return 'the company reads like a location';
+  if (role.title && company.toLowerCase() === String(role.title).trim().toLowerCase()) return 'the company and title are the same';
+  const start = Number(role.start);
+  const end = Number(role.end);
+  if (role.start && (start < 1950 || start > year)) return `start year ${role.start} is not plausible`;
+  if (role.end && (end > year || (role.start && end < start))) return `end year ${role.end} is not plausible`;
+  return '';
+}
+
+/**
+ * Record one read. ok saves the roles as confirmed rows, except a role
+ * suspectRole() flags, which is saved as proposed with why (you confirm it on
+ * the Network page); anything else saves no roles, only the mark and why.
+ */
+export function recordProfileRead(people, history, key, { state, note = '', roles = [], sourceUrl = '' }, today) {
+  if (!READ_STATES.includes(state) && state !== '') throw new NetworkError('BAD_INPUT', `read state must be one of: ${READ_STATES.join(', ')}`);
+  const p = people.find((x) => x.key === key);
+  if (!p) throw new NetworkError('NOT_FOUND', `No connection with key ${key}`);
+  let added = [];
+  let merged = [];
+  let next = history;
+  if (state === 'ok' && roles.length) {
+    const r = addHistoryRows(people, history, roles.map((x) => {
+      const suspect = suspectRole(x, today);
+      return {
+        key, company: x.company, title: x.title, start: x.start, end: x.end, current: x.current,
+        source: 'profile', source_url: sourceUrl, status: suspect ? 'proposed' : 'confirmed', evidence: suspect ? `Check: ${suspect}` : '',
+      };
+    }), today);
+    ({ added, merged } = r);
+    next = r.history;
+  }
+  Object.assign(p, { profile_read: state, profile_read_on: state ? today : '', profile_read_note: cell(note).slice(0, MAX_EVIDENCE), updated: today });
+  return { people, history: next, added, merged };
+}
+
 // --- Pasted LinkedIn experience ---------------------------------------------
 
 const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?';
@@ -466,7 +575,7 @@ export function loadNetwork(paths = networkPaths()) {
   return { people: parsePeople(readIfExists(paths.people)), history: parseHistory(readIfExists(paths.history)) };
 }
 
-async function mutate(paths, fn) {
+export async function mutate(paths, fn) {
   mkdirSync(dirname(paths.people), { recursive: true });
   const lock = await acquireDirLock(paths.lock, {
     timeoutMs: 30_000,
@@ -533,7 +642,7 @@ async function main(argv) {
     console.log(USAGE);
     return 0;
   }
-  const valueFlags = ['--csv', '--closeness', '--history', '--url', '--text', '--company', '--title', '--start', '--end',
+  const valueFlags = ['--csv', '--closeness', '--history', '--read', '--url', '--text', '--company', '--title', '--start', '--end',
     '--source', '--source-url', '--id', '--status', '--date'];
   const boolFlags = ['--json', '--summary', '--undo', '--current', '--past', '--proposed', '--stdin', '--include-weak', '--clear', '--help'];
   validateFlags(args, [...valueFlags, ...boolFlags], USAGE, { valueFlags, usageExitCode: 2 });
@@ -553,7 +662,8 @@ async function main(argv) {
     }
     case 'list': {
       const { people, history } = loadNetwork(paths);
-      const rows = listPeople(people, history, { closeness: csvList(flagValue(args, '--closeness')), states: csvList(flagValue(args, '--history')) });
+      const rows = listPeople(people, history, { closeness: csvList(flagValue(args, '--closeness')), states: csvList(flagValue(args, '--history')),
+        read: csvList(flagValue(args, '--read')) });
       out({ people: rows }, rows.map((p) => `${p.closeness.padEnd(10)} ${p.history_state.padEnd(12)} ${p.name} — ${[p.position, p.company].filter(Boolean).join(' @ ')}`).join('\n') || '(nobody matches)');
       return 0;
     }
@@ -577,6 +687,16 @@ async function main(argv) {
         return { people: s.people };
       });
       out({ ok: true }, undo ? 'History reopened.' : 'History marked complete.');
+      return 0;
+    }
+    case 'read-reset': {
+      const urls = csvList(flagValue(args, '--url'));
+      if (!urls.length) throw new NetworkError('BAD_INPUT', '--url is required');
+      await mutate(paths, (s) => {
+        for (const u of urls) Object.assign(requirePerson(s.people, u), { profile_read: '', profile_read_on: '', profile_read_note: '', updated: today });
+        return { people: s.people };
+      });
+      out({ ok: true, updated: urls.length }, `Cleared the automatic-read mark on ${urls.length}.`);
       return 0;
     }
     case 'note': {

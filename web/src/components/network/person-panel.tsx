@@ -12,6 +12,7 @@ import {
   historyLabel,
   historyTone,
   profileHref,
+  readFailed,
   splitEmployers,
   type EmployerRow,
   type NetworkPerson,
@@ -22,7 +23,9 @@ import { HistoryPromptActions } from "@/components/network/research-reply";
 const INPUT =
   "w-full rounded-md border border-border bg-surface px-2 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-brand/50";
 
-const SOURCE_LABEL: Record<string, string> = { export: "LinkedIn export", search: "web search", pasted: "LinkedIn paste", manual: "you" };
+const SOURCE_LABEL: Record<string, string> = {
+  export: "LinkedIn export", search: "web search", pasted: "LinkedIn paste", manual: "you", profile: "LinkedIn profile (nightly read)",
+};
 
 type Draft = { company: string; title: string; start: string; end: string; current: boolean };
 const EMPTY: Draft = { company: "", title: "", start: "", end: "", current: false };
@@ -215,6 +218,22 @@ export function PersonPanel({
     return r.ok;
   }
 
+  // Rows the nightly read took off their Experience page, still to confirm.
+  const fromProfile = live.filter((h) => h.source === "profile" && h.status === "proposed");
+
+  async function confirmAllFromProfile() {
+    setBusy("confirm-all");
+    setError("");
+    let failed = 0;
+    for (const h of fromProfile) {
+      const r = await networkAction({ action: "history-set", id: h.id, status: "confirmed" });
+      if (!r.ok) failed++;
+    }
+    await onChanged();
+    setBusy("");
+    if (failed) setError(`Could not confirm ${failed} of ${fromProfile.length}.`);
+  }
+
   const draftPayload = (d: Draft) => ({ company: d.company.trim(), title: d.title.trim(), start: d.start.trim(), end: d.current ? "" : d.end.trim() });
 
   return (
@@ -315,7 +334,27 @@ export function PersonPanel({
         <div className="flex items-center gap-2">
           <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-muted">Employers</h3>
           <Badge tone={historyTone(person.history_state)}>{historyLabel(person.history_state)}</Badge>
+          {fromProfile.length > 1 ? (
+            <Button size="sm" variant="outline" className="ml-auto" disabled={!!busy} onClick={confirmAllFromProfile}>
+              {busy === "confirm-all" ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+              Confirm all {fromProfile.length} from profile
+            </Button>
+          ) : null}
         </div>
+        {person.profile_read ? (
+          <p
+            className={cn(
+              "mt-2 rounded-md px-3 py-2 text-xs",
+              readFailed(person) ? "bg-amber-500/10 text-amber-800 dark:text-amber-400" : "text-muted",
+            )}
+          >
+            {person.profile_read === "ok"
+              ? `Read from their LinkedIn profile on ${person.profile_read_on}${person.profile_read_note ? ` (${person.profile_read_note})` : ""}.`
+              : person.profile_read === "failed"
+                ? `The nightly read on ${person.profile_read_on} failed: ${person.profile_read_note || "no reason recorded"}. It won’t retry; use “Paste from LinkedIn” below.`
+                : `The nightly read on ${person.profile_read_on} was cut off before it finished. It won’t retry; use “Paste from LinkedIn” below.`}
+          </p>
+        ) : null}
         <ul className="mt-2 space-y-2">
           {live.map((h: EmployerRow) =>
             editing === h.id ? (

@@ -20,6 +20,7 @@
 #
 # Steps:
 #   1. node scan.mjs                          — zero-token portal scan (skipped with --no-scan; --scan-only stops after this step)
+#  1b. node network-read.mjs                  — up to 10 close contacts' LinkedIn employer history (scan runs only; NETWORK_READ=0 skips)
 #   2. import pipeline.md Pendientes           — append new offers to batch-input.tsv
 #   3. batch/batch-runner.sh --parallel 3      — evaluate; merge + reconcile + verify
 #
@@ -184,6 +185,23 @@ else
   node scan.mjs < /dev/null
 fi
 
+# --- Step 1b: close contacts' employer history (personal) ---
+# Reads up to 10 close contacts' LinkedIn Experience pages with the session the
+# scan just used (network-read.mjs). After the scan, never alongside it: the
+# saved browser profile takes one browser at a time. A read that fails is
+# marked for doing by hand (Network page → Auto-read failed) and never retried;
+# a LinkedIn security check pauses all reads until `node network-read.mjs
+# --resume`. Opt out with NETWORK_READ=0; NETWORK_READ_LIMIT changes the count.
+NETWORK_LINE=""
+if ! $NO_SCAN && [[ "${NETWORK_READ:-1}" != "0" ]]; then
+  echo ""
+  echo "--- Step 1b: network profile reads ---"
+  NETWORK_OUT=$(node network-read.mjs --limit "${NETWORK_READ_LIMIT:-10}" < /dev/null 2>&1)
+  echo "$NETWORK_OUT"
+  NETWORK_LINE=$(grep -E "^Network profiles:" <<<"$NETWORK_OUT" | tail -1)
+  [[ -z "$NETWORK_LINE" ]] && NETWORK_LINE="⚠️  Network profiles: run failed — $(grep -E '^Error:' <<<"$NETWORK_OUT" | tail -1 | sed 's/^Error: //')"
+fi
+
 # --- Build scan-error banner for the morning summary ---
 SCAN_BANNER=""
 if ! $NO_SCAN; then
@@ -217,6 +235,7 @@ if $SCAN_ONLY; then
   {
     echo "career-ops scan summary — $TS"
     [[ -n "$SCAN_BANNER" ]] && echo "$SCAN_BANNER"
+    [[ -n "$NETWORK_LINE" ]] && echo "$NETWORK_LINE"
     echo ""
     echo "$PENDING offer(s) pending in pipeline.md — evaluation jobs (22:00 / 04:00) will process up to ${CAP} each."
   } > "$SUMMARY"

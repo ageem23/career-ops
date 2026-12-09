@@ -15,6 +15,7 @@ import {
   filterCounts,
   filterPeople,
   historyLabel,
+  readFailed,
   historyTone,
   profileHref,
   selectRange,
@@ -360,6 +361,11 @@ export function NetworkView({
                       <td className="px-3 py-2">{closenessLabel(p.closeness)}</td>
                       <td className="px-3 py-2">
                         <Badge tone={historyTone(p.history_state)}>{historyLabel(p.history_state)}</Badge>
+                        {readFailed(p) ? (
+                          <Badge tone="warn" className="ml-1" title={p.profile_read_note || "the automatic read was interrupted"}>
+                            Read failed
+                          </Badge>
+                        ) : null}
                         {past ? <span className="ml-2 text-xs text-muted">{past} past</span> : null}
                       </td>
                     </tr>
