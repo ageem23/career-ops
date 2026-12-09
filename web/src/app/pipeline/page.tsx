@@ -27,6 +27,10 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
   const pending = pendingInbox(inbox);
   const fitted = onInbox ? withInboxFit(pending) : null;
   const trackerShape = readTrackerShape();
+  // Companies where you know someone (personal Network extension): a mark and a
+  // filter on the tracker tabs, so those applications can go first. Started
+  // now, so the network.mjs child process runs alongside the CV index read.
+  const warmPending = onInbox ? Promise.resolve({}) : warmCompaniesFor(applications.map((a) => a.company));
   // Tracker row numbers whose tailored CV is indexed (data/pdf-index.tsv) AND on
   // disk; the tracker's own PDF emoji can drift from what output/ really holds.
   // Rows are keyed the way /api/cv-pdf?application= resolves them: through the
@@ -43,9 +47,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
     const ready = await pdfReadyReportNumbers(new Set(rowReports.map((r) => r.report)));
     for (const r of rowReports) if (ready.has(r.report)) cvRows.push(r.n);
   }
-  // Companies where you know someone (personal Network extension): a mark and a
-  // filter on the tracker tabs, so those applications can go first.
-  const warm = onInbox ? {} : await warmCompaniesFor(applications.map((a) => a.company));
+  const warm = await warmPending;
   return (
     <Suspense>
       <PipelineView

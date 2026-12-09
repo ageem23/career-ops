@@ -252,17 +252,33 @@ export function listPeople(people, history, { closeness = [], states = [] } = {}
  * CONFIRMED employer row matching it, closest first, split into works-there-now (direct referral) and
  * worked-there-before (intro to former colleagues).
  */
-export function lookupCompany(people, history, company, { includeWeak = false } = {}) {
-  const target = companyTokens(company);
-  const ok = (tier) => tier === 'exact' || tier === 'strong' || (includeWeak && tier === 'weak');
+export function lookupCompany(people, history, company, opts = {}) {
+  return lookupIndexed(indexEmployers(people, history), company, opts);
+}
+
+/**
+ * The confirmed employer rows of everyone not skipped, each with its company
+ * name tokenized once. Tokenizing is the expensive part of a lookup, so a
+ * many-company lookup builds this once instead of once per company.
+ */
+function indexEmployers(people, history) {
   const byKey = new Map(people.map((p) => [p.key, p]));
-  const current = [];
-  const past = [];
+  const out = [];
   for (const h of history) {
     if (h.status !== 'confirmed') continue;
     const p = byKey.get(h.key);
-    if (!p || !isConnection(p)) continue;
-    const match = matchCompany(companyTokens(h.company), target);
+    if (p && isConnection(p)) out.push({ h, p, tokens: companyTokens(h.company) });
+  }
+  return out;
+}
+
+function lookupIndexed(index, company, { includeWeak = false } = {}) {
+  const target = companyTokens(company);
+  const ok = (tier) => tier === 'exact' || tier === 'strong' || (includeWeak && tier === 'weak');
+  const current = [];
+  const past = [];
+  for (const { h, p, tokens } of index) {
+    const match = matchCompany(tokens, target);
     if (!ok(match)) continue;
     const hit = { key: p.key, name: p.name, linkedin: p.linkedin, closeness: p.closeness || 'unreviewed', notes: p.notes,
       last_contacted: p.last_contacted || '', company: h.company, title: h.title, start: h.start, end: h.end,
@@ -284,17 +300,16 @@ export function lookupCompany(people, history, company, { includeWeak = false } 
  * lookupCompany for many companies at once (the web's tracker and follow-up
  * lists mark rows where you know someone). Only companies with at least one
  * person come back, each with names and closeness only: no notes, no URLs.
- * The usable rows are filtered once up front, so a long tracker stays cheap.
+ * The usable rows are filtered and tokenized once up front, so a long tracker
+ * stays cheap (re-tokenizing them per company took ~13 s on a 2,700-row tracker).
  * @returns {Record<string, { current: {name: string, closeness: string}[], past: {name: string, closeness: string}[] }>}
  */
 export function lookupCompanies(people, history, companies, { includeWeak = false } = {}) {
-  const usablePeople = people.filter(isConnection);
-  const keys = new Set(usablePeople.map((p) => p.key));
-  const usableHistory = history.filter((h) => h.status === 'confirmed' && keys.has(h.key));
+  const index = indexEmployers(people, history);
   const out = {};
-  if (!usableHistory.length) return out;
+  if (!index.length) return out;
   for (const company of new Set(companies.map((c) => String(c ?? '').trim()).filter(Boolean))) {
-    const r = lookupCompany(usablePeople, usableHistory, company, { includeWeak });
+    const r = lookupIndexed(index, company, { includeWeak });
     if (!r.current.length && !r.past.length) continue;
     const brief = (h) => ({ name: h.name, closeness: h.closeness });
     out[company] = { current: r.current.map(brief), past: r.past.map(brief) };
