@@ -77,7 +77,9 @@ fi
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 
 # Guarantee node / claude / bc are on PATH even under a bare Task Scheduler shell.
-export PATH="/c/Users/magee/scoop/shims:/c/Users/magee/.local/bin:/c/Program Files/nodejs:$PATH"
+# $HOME, not a fixed user folder, so the script runs on anyone's machine; the
+# /opt/homebrew and /usr/local entries are where macOS installs node for cron.
+export PATH="$HOME/scoop/shims:$HOME/.local/bin:/c/Program Files/nodejs:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 TS=$(date +%Y-%m-%d_%H%M%S)
 DATE=$(date +%Y-%m-%d)
